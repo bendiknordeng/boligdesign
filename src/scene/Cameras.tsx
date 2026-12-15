@@ -164,6 +164,7 @@ export function PlanCamera({ home, homeKey, level }: { home: Home; homeKey: stri
     c.position.add(d);
     ctl.target.add(d);
     ctl.update();
+    st.invalidate();
   });
 
   return (
@@ -364,6 +365,7 @@ export function OrbitCamera({ home, homeKey, level }: { home: Home; homeKey: str
         sph.phi = THREE.MathUtils.clamp(sph.phi + dPhi, 0.05, Math.PI * 0.495);
         c0.position.copy(ctl0.target).add(new THREE.Vector3().setFromSpherical(sph));
         ctl0.update();
+        st.invalidate();
       }
     }
     const a = anim.current;
@@ -378,6 +380,8 @@ export function OrbitCamera({ home, homeKey, level }: { home: Home; homeKey: str
       controls.current.target.copy(a.target);
       controls.current.update();
       anim.current = null;
+    } else {
+      st.invalidate();
     }
   });
 
@@ -698,7 +702,7 @@ export function PovCamera({ home, homeKey, level, props }: { home: Home; homeKey
     },
   });
 
-  useFrame((_, dt) => {
+  useFrame((st, dt) => {
     const c = cam.current;
     if (!c) return;
     const s = state.current;
@@ -726,9 +730,9 @@ export function PovCamera({ home, homeKey, level, props }: { home: Home; homeKey
       const d = Math.hypot(dx, dy);
       if (d < 0.05) s.walkTo = null;
       else {
-        const st = Math.min(d, 2.4 * Math.min(dt, 0.05));
-        nx = s.x + (dx / d) * st;
-        ny = s.y + (dy / d) * st;
+        const step = Math.min(d, 2.4 * Math.min(dt, 0.05));
+        nx = s.x + (dx / d) * step;
+        ny = s.y + (dy / d) * step;
       }
     }
     if (nx !== s.x || ny !== s.y) {
@@ -766,6 +770,9 @@ export function PovCamera({ home, homeKey, level, props }: { home: Home; homeKey
     if (Math.abs(c.fov - targetFov) > 0.01) {
       c.fov = targetFov;
       c.updateProjectionMatrix();
+    }
+    if (k.size > 0 || s.walkTo !== null || Math.abs(eyeY.current - wantY) > 0.002) {
+      st.invalidate();
     }
   });
 

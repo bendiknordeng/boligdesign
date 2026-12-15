@@ -275,17 +275,29 @@ function endExtensions(w: Wall, walls: Wall[], thick: Map<string, number>): [num
   const eps = 0.02;
   const ext = (p: Vec2) => {
     let e = 0;
+    let neighbors = 0;
+    let corner = 0;
     for (const o of walls) {
       if (o === w) continue;
-      const hit = Math.hypot(o.from[0] - p[0], o.from[1] - p[1]) < eps || Math.hypot(o.to[0] - p[0], o.to[1] - p[1]) < eps;
-      if (hit) {
-        // kun hvis de ikke er kolineære
-        const a = wallFrame(w, 0).dir;
-        const b = wallFrame(o, 0).dir;
-        if (Math.abs(a[0] * b[1] - a[1] * b[0]) > 0.1) e = Math.max(e, (thick.get(o.id) ?? 0.12) / 2);
+      const from = Math.hypot(o.from[0] - p[0], o.from[1] - p[1]);
+      const to = Math.hypot(o.to[0] - p[0], o.to[1] - p[1]);
+      const gap = Math.min(from, to);
+      if (gap >= eps) continue;
+      neighbors++;
+      const a = wallFrame(w, 0).dir;
+      const b = wallFrame(o, 0).dir;
+      const sin = Math.abs(a[0] * b[1] - a[1] * b[0]);
+      if (sin <= 0.1) continue;
+      const half = (thick.get(o.id) ?? 0.12) / 2;
+      e = Math.max(e, half);
+      // For like tykke vegger i en stump vinkel møtes yttersidene før en halv veggtykkelse.
+      const sign = (p === w.from) === (from < to) ? 1 : -1;
+      const cos = sign * (a[0] * b[0] + a[1] * b[1]);
+      if (cos < 0 && gap < 1e-6 && thick.get(w.id) === thick.get(o.id)) {
+        corner = half * sin / (1 - cos);
       }
     }
-    return e;
+    return neighbors === 1 && corner > 0 ? corner : e;
   };
   return [ext(w.from), ext(w.to)];
 }

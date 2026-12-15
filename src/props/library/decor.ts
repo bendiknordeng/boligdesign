@@ -477,8 +477,8 @@ export const mirrorWall = defineProp({
   name: "Speil",
   category: "decor",
   description: "Veggspeil med ramme. Veggmontert – bruk item.mount (origo nederst midt, bakside i z=0). For et gulvspeil som står på gulvet: elevation 0 og høyde ~1.7–1.9.",
-  params: { shape: "arch" as MirrorShape, width: 0.6, height: 1.2, frameWidth: 0.03, frameMaterial: "brass" as MaterialRef, seed: 1 },
-  docs: { shape: "rect | round | arch (buet topp) | organic (organisk form) | pill (stadion)", width: "Bredde (m)", height: "Høyde (m)", frameWidth: "Rammebredde (m), 0 = rammeløst", frameMaterial: "Rammemateriale: brass, oak, black-metal, rattan …", seed: "Variasjon for organic" },
+  params: { shape: "arch" as MirrorShape, width: 0.6, height: 1.2, frameWidth: 0.03, frameMaterial: "brass" as MaterialRef, seed: 1, reflect: false },
+  docs: { shape: "rect | round | arch (buet topp) | organic (organisk form) | pill (stadion)", width: "Bredde (m)", height: "Høyde (m)", frameWidth: "Rammebredde (m), 0 = rammeløst", frameMaterial: "Rammemateriale: brass, oak, black-metal, rattan …", seed: "Variasjon for organic", reflect: "Vis rommet i speilet i Inne-modus" },
   build: (p) => {
     const out = mirrorOutline(p.shape, p.width, p.height, p.seed);
     const fw = p.frameWidth;

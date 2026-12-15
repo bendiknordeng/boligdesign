@@ -113,7 +113,6 @@ function baseRun(o: RunOpts): Part[] {
   const bodyTop = o.counterHeight - t;
   // Sokkel (tilbaketrukket) + korpus
   parts.push(box([runW, o.plinth, bd - 0.06], o.carcassMaterial, { at: [cx, 0, o.zBack + (bd - 0.06) / 2] }));
-  parts.push(box([runW, bodyTop - o.plinth, bd], o.carcassMaterial, { at: [cx, o.plinth, o.zBack + bd / 2] }));
 
   // Moduler
   const fixed: { c: number; w: number; kind: "sink" | "cook" }[] = [];
@@ -165,7 +164,10 @@ function baseRun(o: RunOpts): Part[] {
   if (sinkMod && sw > 0.2) {
     const sx = (sinkMod.x0 + sinkMod.x1) / 2;
     holes.push(roundedRect(sw, sd, 0.03, 4).map(([x, z]) => [x + sx, z + sz] as Vec2));
-    // Underlimt kum
+    // Skjær også ut korpuset, ellers dekker skapets topp den underlimte kummen.
+    const cut = roundedRect(sw + 0.012, sd + 0.012, 0.006, 2).map(([x, z]): Vec2 => [sx + x, sz + z]);
+    parts.push(slab([[o.x0, o.zBack], [o.x1, o.zBack], [o.x1, o.zFront], [o.x0, o.zFront]],
+      bodyTop - o.plinth, o.plinth, o.carcassMaterial, { holes: [cut] }));
     const depth = 0.19;
     const yb = bodyTop - depth;
     parts.push(box([sw, 0.006, sd], o.sinkMaterial, { at: [sx, yb, sz] }));
@@ -173,6 +175,8 @@ function baseRun(o: RunOpts): Part[] {
     parts.push(box([0.006, depth, sd], o.sinkMaterial, { at: [sx - sw / 2, yb, sz] }), box([0.006, depth, sd], o.sinkMaterial, { at: [sx + sw / 2, yb, sz] }));
     parts.push(cyl(0.035, 0.004, "steel", { at: [sx, yb + 0.006, sz], seg: 16 }));
     parts.push(faucet([sx, o.counterHeight, sz - sd / 2 - 0.045], o.faucetMaterial, { height: 0.34, reach: 0.22 }));
+  } else {
+    parts.push(box([runW, bodyTop - o.plinth, bd], o.carcassMaterial, { at: [cx, o.plinth, o.zBack + bd / 2] }));
   }
   parts.push(slab(counterShape, t, bodyTop, o.countertop, holes.length ? { holes } : {}));
   if (cookMod) {
@@ -354,6 +358,7 @@ export const kitchenRun = defineProp({
     upperHeight: 0.7,
     upperBottom: 1.45,
     upperDepth: 0.35,
+    upperLeftGap: 0,
     shelfCount: 2,
     shelfMaterial: "" as MaterialRef,
     shelfDecor: true,
@@ -390,6 +395,7 @@ export const kitchenRun = defineProp({
     upperHeight: "Høyde på overskap (m)",
     upperBottom: "Underkant overskap/nederste hylle over gulv (m)",
     upperDepth: "Dybde overskap (m)",
+    upperLeftGap: "Fri bredde til venstre for overskapene (m)",
     shelfCount: "Antall åpne hyller",
     shelfMaterial: "Hyllemateriale ('' = benkeplate)",
     shelfDecor: "Kopper/tallerkener/krukker på hyllene",
@@ -454,7 +460,8 @@ export const kitchenRun = defineProp({
     const upTop = p.upperBottom + p.upperHeight;
     if (p.uppers === "cabinets") {
       const ud = p.upperDepth;
-      for (const [a, b] of segs) {
+      for (const [start, b] of segs) {
+        const a = Math.max(start, xL + p.upperLeftGap);
         const sw = b - a;
         if (sw < 0.15) continue;
         parts.push(box([sw, p.upperHeight, ud - FRONT_T], cm, { at: [(a + b) / 2, p.upperBottom, zBack + (ud - FRONT_T) / 2] }));

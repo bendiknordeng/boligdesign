@@ -1,13 +1,99 @@
-import { useMemo } from "react";
+import { useEffect, useMemo } from "react";
 import { difference } from "polyclip-ts";
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
-import type { Home, MaterialRef, SiteRoad, Vec2 } from "../model/types";
-import { getMaterial } from "../materials/resolve";
+import type { ContextTree, Home, MaterialRef, SiteRoad, Vec2 } from "../model/types";
+import { getMaterial, getOutdoorMaterial, materialKey } from "../materials/resolve";
 import { archUVs, homeBounds, levelHeight, resolveDefaults } from "./architecture";
-import { ensureCCW } from "../model/geometry";
+import { bounds, ensureCCW } from "../model/geometry";
 import { select } from "./ArchView";
 import { useApp } from "../state/store";
+
+function normalizeForMerge(raw: THREE.BufferGeometry): THREE.BufferGeometry {
+  const g = raw.index ? raw.toNonIndexed() : raw.clone();
+  if (!g.getAttribute("normal")) g.computeVertexNormals();
+  if (!g.getAttribute("uv")) g.setAttribute("uv", new THREE.BufferAttribute(new Float32Array(g.getAttribute("position").count * 2), 2));
+  for (const k of Object.keys(g.attributes)) {
+    if (k !== "position" && k !== "normal" && k !== "uv") g.deleteAttribute(k);
+  }
+  g.clearGroups();
+  return g;
+}
+
+function mergeBucket(geos: THREE.BufferGeometry[]): THREE.BufferGeometry | null {
+  if (!geos.length) return null;
+  if (geos.length === 1) return geos[0];
+  const norm = geos.map(normalizeForMerge);
+  const merged = mergeGeometries(norm, false);
+  for (const g of norm) g.dispose();
+  for (const g of geos) g.dispose();
+  return merged;
+}
+
+function buildTreeBuckets(trees: ContextTree[], groundY: number, cx: number, cy: number) {
+  const buckets = new Map<string, { mat: MaterialRef; near: THREE.BufferGeometry[]; far: THREE.BufferGeometry[] }>();
+  const push = (mat: MaterialRef, geo: THREE.BufferGeometry, isNear: boolean) => {
+    const key = materialKey(mat);
+    let b = buckets.get(key);
+    if (!b) {
+      b = { mat, near: [], far: [] };
+      buckets.set(key, b);
+    }
+    (isNear ? b.near : b.far).push(geo);
+  };
+  for (const t of trees) {
+    const isNear = Math.hypot(t.at[0] - cx, t.at[1] - cy) <= 50;
+    const tx = t.at[0];
+    const tz = -t.at[1];
+    const crown = t.crown ?? t.height * 0.48;
+    const conifer = t.species === "pine" || t.species === "spruce";
+    const trunkH = conifer ? t.height * 0.25 : t.height - crown * 0.85;
+    const r = crown / 2;
+    const bark: MaterialRef = t.species === "birch" ? "bark-birch" : "bark";
+    const leaf: MaterialRef = t.species === "birch" ? "leaf-light" : "leaf";
+
+    const trunk = new THREE.CylinderGeometry(0.1, 0.19, trunkH, 7);
+    trunk.translate(tx, groundY + trunkH / 2, tz);
+    push(bark, trunk, isNear);
+
+    if (conifer) {
+      const c1 = new THREE.ConeGeometry(r, (t.height - trunkH) * (isNear ? 0.65 : 0.95), isNear ? 8 : 6);
+      c1.translate(tx, groundY + trunkH + (t.height - trunkH) * (isNear ? 0.32 : 0.48), tz);
+      push("leaf-dark", c1, isNear);
+      if (isNear) {
+        const c2 = new THREE.ConeGeometry(r * 0.72, (t.height - trunkH) * 0.56, 8);
+        c2.translate(tx, groundY + trunkH + (t.height - trunkH) * 0.72, tz);
+        push(leaf, c2, isNear);
+      }
+    } else if (isNear) {
+      const m1 = new THREE.IcosahedronGeometry(r * 0.88, 1);
+      m1.scale(1.05, 0.86, 1.05);
+      m1.translate(tx, groundY + t.height - r * 0.9, tz);
+      push(leaf, m1, true);
+      const m2 = new THREE.IcosahedronGeometry(r * 0.72, 1);
+      m2.scale(0.85, 0.78, 0.85);
+      m2.translate(tx + r * 0.42, groundY + t.height - r * 1.1, tz + r * 0.28);
+      push("leaf-dark", m2, true);
+      const m3 = new THREE.IcosahedronGeometry(r * 0.7, 1);
+      m3.scale(0.82, 0.76, 0.82);
+      m3.translate(tx - r * 0.38, groundY + t.height - r * 1.05, tz - r * 0.3);
+      push(leaf, m3, true);
+    } else {
+      const m1 = new THREE.IcosahedronGeometry(r * 0.95, 0);
+      m1.scale(1.05, 0.88, 1.05);
+      m1.translate(tx, groundY + t.height - r * 0.9, tz);
+      push(leaf, m1, false);
+    }
+  }
+  const out: { key: string; geo: THREE.BufferGeometry; mat: MaterialRef; castShadow: boolean }[] = [];
+  for (const [k, b] of buckets) {
+    const gn = mergeBucket(b.near);
+    if (gn) out.push({ key: `tn-${k}`, geo: gn, mat: b.mat, castShadow: true });
+    const gf = mergeBucket(b.far);
+    if (gf) out.push({ key: `tf-${k}`, geo: gf, mat: b.mat, castShadow: false });
+  }
+  return out;
+}
 
 function prism(poly: Vec2[], bottom: number, top: number, holes: Vec2[][] = []): THREE.BufferGeometry {
   const shape = new THREE.Shape(ensureCCW(poly).map(([x, y]) => new THREE.Vector2(x, y)));
@@ -70,41 +156,90 @@ export function Site({ home }: { home: Home }) {
     return archUVs(g, groundMat);
   }, [size, b.cx, b.cy, groundY, groundMat]);
 
-  const zones = useMemo(
-    () =>
-      (site.zones ?? [])
-        .filter((z) => z.polygon.length >= 3)
-        .map((z, i) => ({
-          key: z.id ?? `z${i}`,
-          geo: archUVs(flatPoly(z.polygon, groundY + 0.02 + (z.elevation ?? 0)), z.material),
-          mat: z.material,
-        })),
-    [site.zones, groundY],
-  );
+  const zones = useMemo(() => {
+    const buckets = new Map<string, { mat: MaterialRef; geos: THREE.BufferGeometry[] }>();
+    for (const z of site.zones ?? []) {
+      if (z.polygon.length < 3) continue;
+      const k = materialKey(z.material);
+      let entry = buckets.get(k);
+      if (!entry) {
+        entry = { mat: z.material, geos: [] };
+        buckets.set(k, entry);
+      }
+      entry.geos.push(archUVs(flatPoly(z.polygon, groundY + 0.02 + (z.elevation ?? 0)), z.material));
+    }
+    const out: { key: string; geo: THREE.BufferGeometry; mat: MaterialRef }[] = [];
+    for (const [k, entry] of buckets) {
+      const geo = mergeBucket(entry.geos);
+      if (geo) out.push({ key: `z-${k}`, geo, mat: entry.mat });
+    }
+    return out;
+  }, [site.zones, groundY]);
 
-  const roads = useMemo(
-    () =>
-      (site.roads ?? [])
-        .map((r, i) => {
-          const mat: MaterialRef = r.material ?? "#56585c";
-          // Bredere veier ligger hårfint over gangveier, og hvert segment får ørlite offset mot z-fighting.
-          const yOff = (r.width >= 5 ? 0.048 : 0.034) + (i % 7) * 0.0006;
-          const raw = roadRibbon(r, groundY + yOff);
-          if (!raw) return null;
-          return { key: r.id ?? `r${i}`, geo: archUVs(raw, mat), mat };
-        })
-        .filter((x): x is NonNullable<typeof x> => !!x),
-    [site.roads, groundY],
-  );
+  const roads = useMemo(() => {
+    const buckets = new Map<string, { mat: MaterialRef; geos: THREE.BufferGeometry[] }>();
+    const list = site.roads ?? [];
+    for (let i = 0; i < list.length; i++) {
+      const r = list[i];
+      const mat: MaterialRef = r.material ?? "#56585c";
+      const yOff = (r.width >= 5 ? 0.048 : 0.034) + (i % 7) * 0.0006;
+      const raw = roadRibbon(r, groundY + yOff);
+      if (!raw) continue;
+      const k = materialKey(mat);
+      let entry = buckets.get(k);
+      if (!entry) {
+        entry = { mat, geos: [] };
+        buckets.set(k, entry);
+      }
+      entry.geos.push(archUVs(raw, mat));
+    }
+    const out: { key: string; geo: THREE.BufferGeometry; mat: MaterialRef }[] = [];
+    for (const [k, entry] of buckets) {
+      const geo = mergeBucket(entry.geos);
+      if (geo) out.push({ key: `r-${k}`, geo, mat: entry.mat });
+    }
+    return out;
+  }, [site.roads, groundY]);
 
-  const buildings = useMemo(
-    () =>
-      (site.buildings ?? []).map((bd, i) => {
-        const mat = bd.material ?? "render-grey";
-        const baseY = (bd.base ?? groundY) as number;
-        return { key: bd.id ?? `b${i}`, geo: archUVs(prism(bd.polygon, baseY, baseY + bd.height), ["roof-dark", mat]), mat };
-      }),
-    [site.buildings, groundY],
+  // Slå sammen nabobygg per materiale + nær/fjern (fjerne > 60 m kaster ikke skygge)
+  const buildings = useMemo(() => {
+    const sideBuckets = new Map<string, { mat: MaterialRef; near: THREE.BufferGeometry[]; far: THREE.BufferGeometry[] }>();
+    const roofNear: THREE.BufferGeometry[] = [];
+    const roofFar: THREE.BufferGeometry[] = [];
+    for (const bd of site.buildings ?? []) {
+      if (bd.polygon.length < 3) continue;
+      const mat = bd.material ?? "render-grey";
+      const baseY = (bd.base ?? groundY) as number;
+      const bb = bounds(bd.polygon);
+      const isNear = Math.hypot(bb.cx - b.cx, bb.cy - b.cy) <= 60;
+      const wallGeo = archUVs(prism(bd.polygon, baseY, baseY + bd.height), ["roof-dark", mat]);
+      const k = materialKey(mat);
+      let entry = sideBuckets.get(k);
+      if (!entry) {
+        entry = { mat, near: [], far: [] };
+        sideBuckets.set(k, entry);
+      }
+      (isNear ? entry.near : entry.far).push(wallGeo);
+      const cap = flatPoly(bd.polygon, baseY + bd.height + 0.02);
+      (isNear ? roofNear : roofFar).push(cap);
+    }
+    const out: { key: string; geo: THREE.BufferGeometry; mat: MaterialRef; castShadow: boolean }[] = [];
+    for (const [k, entry] of sideBuckets) {
+      const gn = mergeBucket(entry.near);
+      if (gn) out.push({ key: `bn-${k}`, geo: gn, mat: entry.mat, castShadow: true });
+      const gf = mergeBucket(entry.far);
+      if (gf) out.push({ key: `bf-${k}`, geo: gf, mat: entry.mat, castShadow: false });
+    }
+    const rn = mergeBucket(roofNear);
+    if (rn) out.push({ key: "br-near", geo: rn, mat: "roof-dark", castShadow: false });
+    const rf = mergeBucket(roofFar);
+    if (rf) out.push({ key: "br-far", geo: rf, mat: "roof-dark", castShadow: false });
+    return out;
+  }, [site.buildings, groundY, b.cx, b.cy]);
+
+  const trees = useMemo(
+    () => buildTreeBuckets(site.trees ?? [], groundY, b.cx, b.cy),
+    [site.trees, groundY, b.cx, b.cy],
   );
 
   const host = useMemo(() => {
@@ -114,57 +249,31 @@ export function Site({ home }: { home: Home }) {
     return { geo: archUVs(prism(h.polygon, h.bottom, h.top), ["roof-dark", mat]), mat };
   }, [site.hostBuilding]);
 
+  // Frigjør all GPU-geometri ved boligbytte / HMR
+  useEffect(() => () => ground.dispose(), [ground]);
+  useEffect(() => () => zones.forEach((z) => z.geo.dispose()), [zones]);
+  useEffect(() => () => roads.forEach((r) => r.geo.dispose()), [roads]);
+  useEffect(() => () => buildings.forEach((bd) => bd.geo.dispose()), [buildings]);
+  useEffect(() => () => trees.forEach((t) => t.geo.dispose()), [trees]);
+  useEffect(() => () => host?.geo.dispose(), [host]);
+
   return (
     <group>
-      <mesh geometry={ground} material={getMaterial(groundMat)} receiveShadow onClick={view === "pov" ? undefined : (e) => select(e, { kind: "ground", id: "ground" })} />
+      <mesh geometry={ground} material={getOutdoorMaterial(groundMat)} receiveShadow onClick={view === "pov" ? undefined : (e) => select(e, { kind: "ground", id: "ground" })} />
       {view !== "plan" && zones.map((z) => (
-        <mesh key={z.key} geometry={z.geo} material={getMaterial(z.mat)} receiveShadow />
+        <mesh key={z.key} geometry={z.geo} material={getOutdoorMaterial(z.mat)} receiveShadow />
       ))}
       {roads.map((r) => (
-        <mesh key={r.key} geometry={r.geo} material={getMaterial(view === "plan" ? "#d9d6ce" : r.mat)} receiveShadow />
+        <mesh key={r.key} geometry={r.geo} material={getOutdoorMaterial(view === "plan" ? "#d9d6ce" : r.mat)} receiveShadow />
       ))}
       {buildings.map((bd) => (
-        <mesh key={bd.key} geometry={bd.geo} material={view === "plan" ? getMaterial("#d2cec6") : [getMaterial("roof-dark"), getMaterial(bd.mat)]} castShadow receiveShadow />
+        <mesh key={bd.key} geometry={bd.geo} material={getOutdoorMaterial(view === "plan" ? "#d2cec6" : bd.mat)} castShadow={bd.castShadow} receiveShadow={bd.castShadow} />
       ))}
       {bInfo && <BuildingMass home={home} info={bInfo} />}
-      {host && <mesh geometry={host.geo} material={[getMaterial("roof-dark"), getMaterial(host.mat)]} castShadow receiveShadow />}
-      {(site.trees ?? []).map((t, i) => {
-        const crown = t.crown ?? t.height * 0.48;
-        const conifer = t.species === "pine" || t.species === "spruce";
-        const trunkH = conifer ? t.height * 0.25 : t.height - crown * 0.85;
-        const leafMat = getMaterial(t.species === "birch" ? "leaf-light" : "leaf");
-        const leafDark = getMaterial("leaf-dark");
-        const r = crown / 2;
-        return (
-          <group key={i} position={[t.at[0], groundY, -t.at[1]]}>
-            <mesh position={[0, trunkH / 2, 0]} castShadow material={getMaterial(t.species === "birch" ? "bark-birch" : "bark")}>
-              <cylinderGeometry args={[0.1, 0.19, trunkH, 7]} />
-            </mesh>
-            {conifer ? (
-              <>
-                <mesh position={[0, trunkH + (t.height - trunkH) * 0.32, 0]} castShadow material={leafDark}>
-                  <coneGeometry args={[r, (t.height - trunkH) * 0.65, 9]} />
-                </mesh>
-                <mesh position={[0, trunkH + (t.height - trunkH) * 0.72, 0]} castShadow material={leafMat}>
-                  <coneGeometry args={[r * 0.72, (t.height - trunkH) * 0.56, 9]} />
-                </mesh>
-              </>
-            ) : (
-              <>
-                <mesh position={[0, t.height - r * 0.9, 0]} castShadow scale={[1.05, 0.86, 1.05]} material={leafMat}>
-                  <icosahedronGeometry args={[r * 0.88, 1]} />
-                </mesh>
-                <mesh position={[r * 0.42, t.height - r * 1.1, r * 0.28]} castShadow scale={[0.85, 0.78, 0.85]} material={leafDark}>
-                  <icosahedronGeometry args={[r * 0.72, 1]} />
-                </mesh>
-                <mesh position={[-r * 0.38, t.height - r * 1.05, -r * 0.3]} castShadow scale={[0.82, 0.76, 0.82]} material={leafMat}>
-                  <icosahedronGeometry args={[r * 0.7, 1]} />
-                </mesh>
-              </>
-            )}
-          </group>
-        );
-      })}
+      {host && <mesh geometry={host.geo} material={[getOutdoorMaterial("roof-dark"), getOutdoorMaterial(host.mat)]} castShadow receiveShadow />}
+      {trees.map((t) => (
+        <mesh key={t.key} geometry={t.geo} material={getOutdoorMaterial(t.mat)} castShadow={t.castShadow} />
+      ))}
     </group>
   );
 }
@@ -406,6 +515,7 @@ function GalleryAndTowers({ home, info, cutaway }: { home: Home; info: BuildingI
     }
     return out;
   }, [home, info, cutaway]);
+  useEffect(() => () => parts.forEach((p) => p.geo.dispose()), [parts]);
   return (
     <>
       {parts.map((p) => (
@@ -458,6 +568,7 @@ function BuildingMass({ home, info }: { home: Home; info: BuildingInfo }) {
     if (topOfBuilding > info.unitTop + 0.1) out.push({ geo: archUVs(prism(info.footprint, info.unitTop, topOfBuilding), mats), below: false });
     return out;
   }, [home, info]);
+  useEffect(() => () => geos.forEach((g) => g.geo.dispose()), [geos]);
   return (
     <>
       <GalleryAndTowers home={home} info={info} cutaway={cutaway} />

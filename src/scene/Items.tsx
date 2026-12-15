@@ -1,4 +1,4 @@
-import { Component, Suspense, useEffect, useMemo, type ReactNode } from "react";
+import { Component, memo, Suspense, useEffect, useMemo, type ReactNode } from "react";
 import { useThree } from "@react-three/fiber";
 import { Reflector } from "three/examples/jsm/objects/Reflector.js";
 import { useGLTF } from "@react-three/drei";
@@ -249,12 +249,16 @@ function MirrorSurface({ geometry }: { geometry: THREE.BufferGeometry }) {
     glass.computeBoundingBox();
     const z = glass.boundingBox!.max.z;
     glass.translate(0, 0, -z);
-    const surface = new Reflector(glass, { color: 0xb7b7b7, multisample: 0 });
+    const surface = new Reflector(glass, { color: 0xb7b7b7, textureWidth: 384, textureHeight: 384, multisample: 0 });
     surface.position.z = z;
     const render = surface.onBeforeRender.bind(surface);
+    const wp = new THREE.Vector3();
     surface.onBeforeRender = (...args) => {
-      // Hindre rekursjon når to speil ser hverandre.
-      if (args[2] === camera) render(...args);
+      // Hindre rekursjon + hopp over refleksjonspass når speilet er langt unna (> 6 m, f.eks. i et annet rom).
+      if (args[2] !== camera) return;
+      surface.getWorldPosition(wp);
+      if (camera.position.distanceToSquared(wp) > 36) return;
+      render(...args);
     };
     return surface;
   }, [geometry, camera]);
@@ -265,7 +269,7 @@ function MirrorSurface({ geometry }: { geometry: THREE.BufferGeometry }) {
   return <primitive object={mirror} />;
 }
 
-function PropInstance({ r, levelId, pickable }: { r: ResolvedItem; levelId: string; pickable: boolean }) {
+const PropInstance = memo(function PropInstance({ r, levelId, pickable }: { r: ResolvedItem; levelId: string; pickable: boolean }) {
   if (r.item.prop === "model") return <ModelInstance r={r} levelId={levelId} pickable={pickable} />;
   const gen = useData((s) => s.propGeneration);
   const built = useMemo(() => (r.def ? buildProp(r.def, r.item.params, gen) : null), [r.def, r.item.params, gen]);
@@ -296,14 +300,25 @@ function PropInstance({ r, levelId, pickable }: { r: ResolvedItem; levelId: stri
       })}
     </group>
   );
-}
+});
 
-export function LevelItems({ home, level, props }: { home: Home; level: Level; props: Map<string, PropDef> }) {
+/** Isolert fra møbel-rendring slik at sol-slideren ikke re-rendrer 100+ props. */
+const LevelLights = memo(function LevelLights({ home, lights }: { home: Home; lights: WorldLight[] }) {
   const alt = useApp((s) => sunAltitude(s.date, s.minutes, home.location));
   const lightsOn = useApp((s) => s.lightsOn === "on" || (s.lightsOn === "auto" && alt < 2));
   const lightScale = 1 - 0.5 * THREE.MathUtils.smoothstep(alt, -1, 8);
+  return (
+    <>
+      {lights.map((l, i) => (
+        <PropLight key={`lvl-l-${i}`} l={l} scale={lightScale} on={lightsOn} />
+      ))}
+    </>
+  );
+});
+
+export const LevelItems = memo(function LevelItems({ home, level, props }: { home: Home; level: Level; props: Map<string, PropDef> }) {
   const gen = useData((s) => s.propGeneration);
-  const view = useApp((s) => s.view);
+  const pickable = useApp((s) => s.view !== "pov");
   const resolved = useMemo(
     () => (level.items ?? []).map((it) => resolveItem(home, level, it, props.get(it.prop), gen)),
     [home, level, props, gen],
@@ -338,11 +353,9 @@ export function LevelItems({ home, level, props }: { home: Home; level: Level; p
   return (
     <>
       {resolved.map((r) => (
-        <PropInstance key={r.item.id} r={r} levelId={level.id} pickable={view !== "pov"} />
+        <PropInstance key={r.item.id} r={r} levelId={level.id} pickable={pickable} />
       ))}
-      {lights.map((l, i) => (
-        <PropLight key={`lvl-l-${i}`} l={l} scale={lightScale} on={lightsOn} />
-      ))}
+      <LevelLights home={home} lights={lights} />
     </>
   );
-}
+});

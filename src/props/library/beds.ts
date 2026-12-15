@@ -30,6 +30,7 @@ export const bed = defineProp({
     /** Antall hodeputer, 0 = auto (2 for dobbeltseng, 1 for enkel). */
     pillows: 0,
     pillowMaterial: "linen-white" as MaterialRef,
+    backPillowMaterial: "" as MaterialRef,
     accentPillows: true,
     accentMaterial: "linen-rust" as MaterialRef,
     throw: true,
@@ -50,6 +51,7 @@ export const bed = defineProp({
     duvet: "Dynetrekk (materiale eller #hex)",
     pillows: "Antall hodeputer (0 = auto)",
     pillowMaterial: "Putetrekk",
+    backPillowMaterial: "Trekk på ekstra puter mot gavlen (tomt = ingen)",
     accentPillows: "Pyntputer foran hodeputene",
     accentMaterial: "Pyntputer",
     throw: "Pledd over fotenden",
@@ -116,6 +118,13 @@ export const bed = defineProp({
     const pw = Math.min(0.7, (mw - 0.08) / np);
     rep(np, (i) => {
       const x = -mw / 2 + (mw / np) * (i + 0.5);
+      if (p.backPillowMaterial) {
+        parts.push(
+          box([pw, 0.46, 0.16], p.backPillowMaterial, { at: [x, top, zHead + 0.16], rot: [-13, 0, 0], r: 0.079 }),
+          box([pw - 0.04, 0.32, 0.16], p.pillowMaterial, { at: [x, top, zHead + 0.36], rot: [-21, 0, 0], r: 0.079 }),
+        );
+        return;
+      }
       parts.push(box([pw - 0.04, 0.14, 0.42], p.pillowMaterial, { at: [x, top - 0.02, zHead + 0.24], rot: [-22, 0, 0], r: 0.06 }));
     });
     if (p.accentPillows) {

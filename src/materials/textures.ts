@@ -636,7 +636,7 @@ function patternCanvas(s: MaterialSpec): HTMLCanvasElement {
   const p = s.pattern!;
   const g = patternGeometry(p);
   const { grout, groutColor } = patternDefaults(s);
-  const pxPerM = Math.min(900, 1400 / Math.max(g.px, g.py));
+  const pxPerM = Math.min(512, 768 / Math.max(g.px, g.py));
   const W = Math.max(64, Math.round(g.px * pxPerM));
   const H = Math.max(64, Math.round(g.py * pxPerM));
   const base = toRGB(s.color, "#e9e5de");
@@ -689,7 +689,7 @@ export function makeTexture(spec: MaterialSpec): THREE.CanvasTexture | null {
     tex.wrapS = THREE.RepeatWrapping;
     tex.wrapT = THREE.RepeatWrapping;
     tex.colorSpace = THREE.SRGBColorSpace;
-    tex.anisotropy = 8;
+    tex.anisotropy = 4;
     cache.set(key, tex);
     return tex;
   }
@@ -700,15 +700,21 @@ export function makeTexture(spec: MaterialSpec): THREE.CanvasTexture | null {
   if (hit) return hit;
   const painter = PAINTERS[kind];
   if (!painter) return null;
-  const size = HIGH_RES.has(kind) ? 1024 : 512;
+  const size = HIGH_RES.has(kind) ? 512 : 384;
   const aspect = TEXTURE_ASPECT[kind] ?? 1;
   const canvas = paint(size, painter(spec), Math.round(size / aspect));
   const tex = new THREE.CanvasTexture(canvas);
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 8;
+  tex.anisotropy = 4;
   tex.generateMipmaps = true;
   cache.set(key, tex);
   return tex;
+}
+
+/** Frigjør alle prosedyrelle teksturer ved boligbytte. */
+export function clearAllTextures() {
+  for (const tex of cache.values()) tex.dispose();
+  cache.clear();
 }

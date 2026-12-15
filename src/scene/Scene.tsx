@@ -1,9 +1,11 @@
-import { Suspense, useEffect, useMemo, useRef } from "react";
+import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
-import { EffectComposer, N8AO, SMAA } from "@react-three/postprocessing";
+import { EffectComposer, N8AO } from "@react-three/postprocessing";
 import * as THREE from "three";
 import { useApp } from "../state/store";
 import { useActiveHome, useActiveLevel, useProps } from "./useHome";
+import { clearPropCache } from "../props/engine";
+import { clearMaterialCache } from "../materials/resolve";
 import { SunLighting } from "./Sun";
 import { LevelArchitecture, ShadowShell } from "./ArchView";
 import { LevelItems } from "./Items";
@@ -30,10 +32,11 @@ declare global {
 /** Signaliserer til skjermbilde-skriptet at scenen har rendret. */
 function ReadySignal() {
   const frames = useRef(0);
-  useFrame(() => {
+  useFrame((st) => {
     frames.current++;
     window.__boligdesignFrames = frames.current;
-    if (frames.current === 20) window.__boligdesignReady = true;
+    if (frames.current < 20) st.invalidate();
+    else if (frames.current === 20) window.__boligdesignReady = true;
   });
   return null;
 }
@@ -117,9 +120,8 @@ function HomeScene() {
       {view === "orbit" && <OrbitCamera home={home} homeKey={homeKey} level={activeLevel} />}
       {pov && povLevel && <PovCamera home={home} homeKey={homeKey} level={povLevel} props={props} />}
       {quality === "high" && view !== "plan" && (
-        <EffectComposer multisampling={0} enableNormalPass={false}>
-          <N8AO aoRadius={0.6} intensity={2.2} distanceFalloff={0.8} halfRes quality="medium" />
-          <SMAA />
+        <EffectComposer multisampling={4} enableNormalPass={false}>
+          <N8AO aoRadius={0.45} intensity={2.0} distanceFalloff={0.8} halfRes depthAwareUpsampling={false} aoSamples={6} denoiseSamples={2} denoiseRadius={8} />
         </EffectComposer>
       )}
     </>
@@ -132,33 +134,166 @@ function Exposure() {
   useEffect(() => {
     const exposure: Record<string, number> = { plan: 1.0, orbit: 1.05, pov: 1.25, gallery: 1.0 };
     gl.toneMappingExposure = exposure[view] ?? 1;
+    if (import.meta.env.DEV) {
+      (window as unknown as { __glInfo?: () => unknown }).__glInfo = () => ({
+        memory: { ...gl.info.memory },
+        render: { calls: gl.info.render.calls, triangles: gl.info.render.triangles },
+        programs: gl.info.programs?.length ?? 0,
+      });
+    }
   }, [gl, view]);
+  return null;
+}
+
+/** Vekker rendreren ved relevante 3D-endringer i demand-modus uten React-rerender. */
+function isSceneStateChange(a: ReturnType<typeof useApp.getState>, b: ReturnType<typeof useApp.getState>) {
+  return (
+    a.homeId !== b.homeId ||
+    a.versionId !== b.versionId ||
+    a.view !== b.view ||
+    a.levelId !== b.levelId ||
+    a.wallMode !== b.wallMode ||
+    a.showDims !== b.showDims ||
+    a.showFurniture !== b.showFurniture ||
+    a.showAnnotations !== b.showAnnotations ||
+    a.showLabels !== b.showLabels ||
+    a.lightsOn !== b.lightsOn ||
+    a.date !== b.date ||
+    a.minutes !== b.minutes ||
+    a.quality !== b.quality ||
+    a.selection !== b.selection ||
+    a.annotations !== b.annotations ||
+    a.povRequest !== b.povRequest ||
+    a.focusRequest !== b.focusRequest ||
+    a.galleryCategory !== b.galleryCategory ||
+    a.viewpoint !== b.viewpoint ||
+    a.cam !== b.cam
+  );
+}
+
+function InvalidateOnState() {
+  const { invalidate } = useThree();
+  const dataGen = useData((s) => s.dataGeneration);
+  const propGen = useData((s) => s.propGeneration);
+  useEffect(() => {
+    let raf = 0;
+    const kick = () => {
+      invalidate();
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(() => invalidate());
+    };
+    const unsub = useApp.subscribe((cur, prev) => {
+      if (isSceneStateChange(cur, prev)) kick();
+    });
+    return () => {
+      unsub();
+      cancelAnimationFrame(raf);
+    };
+  }, [invalidate]);
+  useEffect(() => {
+    invalidate();
+    const id = requestAnimationFrame(() => invalidate());
+    return () => cancelAnimationFrame(id);
+  }, [invalidate, dataGen, propGen]);
   return null;
 }
 
 export function Scene() {
   const view = useApp((s) => s.view);
   const quality = useApp((s) => s.quality);
+  const playing = useApp((s) => s.playing);
+  const homeId = useApp((s) => s.homeId);
   const dataGen = useData((s) => s.dataGeneration);
   const propGen = useData((s) => s.propGeneration);
   const set = useApp((s) => s.set);
+  const [hidden, setHidden] = useState(() => typeof document !== "undefined" && document.hidden);
+  const [active, setActive] = useState(true);
+  const prevHomeRef = useRef(homeId);
+
+  // Frigjør forrige boligs prop-geometrier, materialer og teksturer før ny bolig bygges
+  if (homeId && prevHomeRef.current && prevHomeRef.current !== homeId) {
+    clearPropCache();
+    clearMaterialCache();
+  }
+  prevHomeRef.current = homeId;
+
+  useEffect(() => {
+    let idleTimer: ReturnType<typeof setTimeout> | undefined;
+    const wake = (ms = 750) => {
+      setActive(true);
+      clearTimeout(idleTimer);
+      idleTimer = setTimeout(() => setActive(false), ms);
+    };
+    // Gi første oppstart tid til ReadySignal + evt. kamera-animasjon
+    wake(1400);
+    const inCanvas = (e: Event) => {
+      const t = e.target as HTMLElement | null;
+      return !t || Boolean(t.closest(".scene-canvas"));
+    };
+    const onCanvasInput = (e: Event) => {
+      if (inCanvas(e)) wake(750);
+    };
+    const onMove = (e: PointerEvent) => {
+      if (e.buttons !== 0 && inCanvas(e)) wake(750);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (t?.closest?.("input, textarea, select, dialog")) return;
+      wake(750);
+    };
+    const onResize = () => wake(750);
+    const onVis = () => {
+      setHidden(document.hidden);
+      if (!document.hidden) wake(750);
+    };
+    const unsub = useApp.subscribe((cur, prev) => {
+      if (isSceneStateChange(cur, prev)) wake(800);
+    });
+    window.addEventListener("pointerdown", onCanvasInput, { passive: true });
+    window.addEventListener("pointermove", onMove, { passive: true });
+    window.addEventListener("wheel", onCanvasInput, { passive: true });
+    window.addEventListener("keydown", onKey, { passive: true });
+    window.addEventListener("touchstart", onCanvasInput, { passive: true });
+    window.addEventListener("touchmove", onCanvasInput, { passive: true });
+    window.addEventListener("resize", onResize, { passive: true });
+    document.addEventListener("visibilitychange", onVis);
+    return () => {
+      clearTimeout(idleTimer);
+      unsub();
+      window.removeEventListener("pointerdown", onCanvasInput);
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("wheel", onCanvasInput);
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("touchstart", onCanvasInput);
+      window.removeEventListener("touchmove", onCanvasInput);
+      window.removeEventListener("resize", onResize);
+      document.removeEventListener("visibilitychange", onVis);
+    };
+  }, [homeId, view, dataGen, propGen]);
+
+  let frameloop: "always" | "demand" | "never" = "demand";
+  if (hidden) frameloop = "never";
+  else if (active || playing) frameloop = "always";
+
   const glProps = useMemo(
     () => ({ antialias: true, preserveDrawingBuffer: true, toneMapping: THREE.AgXToneMapping, powerPreference: "high-performance" as const }),
     [],
   );
   return (
     <Canvas
+      frameloop={frameloop}
       shadows={{ type: THREE.PCFShadowMap }}
       gl={glProps}
-      dpr={quality === "high" ? [1, 1.5] : 1}
+      dpr={quality === "high" ? [1, 1.25] : 1}
       onPointerMissed={() => {
         if (!wasDrag()) set({ selection: null });
       }}
       className="scene-canvas"
     >
       <Exposure />
+      <InvalidateOnState />
       <SceneErrorBoundary resetKey={`${dataGen}-${propGen}-${view}`}>
-        <Suspense fallback={null}>{view === "gallery" ? <Gallery /> : <Labels><HomeScene /></Labels>}</Suspense>
+        <Suspense fallback={null}>{view === "gallery" ? <Gallery /> : <Labels><HomeScene key={homeId} /></Labels>}</Suspense>
       </SceneErrorBoundary>
       <ReadySignal />
       <CenterProbe />

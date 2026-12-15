@@ -17,7 +17,7 @@
  *   group    – gruppe med felles transform.
  *   light    – lyskilde (tennes når det er mørkt).
  *
- * Felles opsjoner: at (posisjon), rot (grader XYZ), scale, uv ('world' | 'fit'), noShadow.
+ * Felles opsjoner: at (posisjon), rot (grader XYZ), scale, uv ('world' | 'fit' | 'native'), noShadow.
  */
 import * as THREE from "three";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
@@ -32,8 +32,8 @@ export interface PartOpts {
   /** Rotasjon i grader [x, y, z]. */
   rot?: Vec3;
   scale?: number | Vec3;
-  /** 'world' (default) = tekstur i meter; 'fit' = strekk tekstur over hele delen (tepper, bilder). */
-  uv?: "world" | "fit";
+  /** 'world' = tekstur i meter, 'fit' = strekk over delen, 'native' = behold geometriens egne UV-er. */
+  uv?: "world" | "fit" | "native";
   noShadow?: boolean;
 }
 
@@ -447,8 +447,14 @@ export function buildParts(parts: Part[]): BuiltProp {
       let mat = (p as { material: MaterialRef }).material;
       if (p.t === "leaf" || p.doubleSided) mat = typeof mat === "string" ? { base: mat, doubleSided: true } : { ...mat, doubleSided: true };
       // UV-er i delens lokale (uskalerte) rom → mønster følger delen.
-      let g = applyWorldUVs(raw, mat, p.uv === "fit");
-      if (p.scale !== undefined && p.uv !== "fit") {
+      const nativeUV = p.uv === "native" && raw.hasAttribute("uv");
+      let g = raw;
+      if (!nativeUV) g = applyWorldUVs(raw, mat, p.uv === "fit");
+      else {
+        if (raw.index) g = raw.toNonIndexed();
+        if (!g.hasAttribute("normal")) g.computeVertexNormals();
+      }
+      if (p.scale !== undefined && p.uv !== "fit" && !nativeUV) {
         // skaler UV-er med delens skala slik at teksturen holder meter-størrelse
         const sc = typeof p.scale === "number" ? p.scale : Math.max(...p.scale);
         const uv = g.getAttribute("uv");
@@ -472,6 +478,7 @@ export function buildParts(parts: Part[]): BuiltProp {
   const bb = new THREE.Box3();
   for (const b of buckets.values()) {
     const merged = b.geos.length === 1 ? b.geos[0] : mergeGeometries(b.geos, false);
+    if (b.geos.length > 1) for (const g of b.geos) g.dispose();
     if (!merged) continue;
     merged.computeBoundingBox();
     merged.computeBoundingSphere();

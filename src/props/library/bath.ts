@@ -86,7 +86,7 @@ export const vanity = defineProp({
     height: 0.85,
     mount: "wall" as "wall" | "legs" | "plinth",
     basins: "single" as "single" | "double",
-    basinStyle: "integrated" as "integrated" | "vessel",
+    basinStyle: "integrated" as "integrated" | "vessel" | "oval-vessel",
     drawers: 2,
     cabinetHeight: 0.5,
     countertop: "marble-white" as MaterialRef,
@@ -102,7 +102,7 @@ export const vanity = defineProp({
     height: "Høyde til topp benkeplate (m)",
     mount: "wall (vegghengt), legs (ben), plinth (sokkel)",
     basins: "single eller double (to kummer)",
-    basinStyle: "integrated (nedfelt) eller vessel (frittstående skål oppå)",
+    basinStyle: "integrated (nedfelt), vessel (rund bolleservant) eller oval-vessel (oval bolleservant)",
     drawers: "Antall skuffer i høyden (1–3)",
     cabinetHeight: "Skapets høyde inkl. plate (vegghengt) (m)",
     countertop: "Benkeplate",
@@ -159,6 +159,9 @@ export const vanity = defineProp({
         parts.push(faucet([x, H, bz - bdp / 2 - 0.04], p.faucetMaterial, { height: 0.2, reach: 0.13, style: "straight" }));
       } else {
         const R = Math.min(0.2, bw / 2);
+        const oval = p.basinStyle === "oval-vessel";
+        const rx = oval ? Math.min(0.28, (w / n) * 0.36) : R;
+        const rz = oval ? Math.min(R, bdp / 2) : R;
         parts.push(
           lathe(
             [
@@ -172,10 +175,10 @@ export const vanity = defineProp({
               [0, R * 0.06],
             ],
             p.basinMaterial,
-            { at: [x, H, bz + 0.02], seg: 40 },
+            { at: [x, H, bz + 0.02], scale: [rx / R, 1, rz / R], seg: 40 },
           ),
         );
-        parts.push(faucet([x, H, bz + 0.02 - R - 0.05], p.faucetMaterial, { height: 0.36, reach: R + 0.02 }));
+        parts.push(faucet([x, H, bz + 0.02 - rz - 0.05], p.faucetMaterial, { height: 0.36, reach: rz + 0.02 }));
       }
     }
     parts.push(

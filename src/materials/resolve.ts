@@ -3,7 +3,7 @@ import type { MaterialRef, MaterialSpec } from "../model/types";
 import { DEFAULT_TEXTURE_SCALE, MATERIALS } from "./library";
 import { PAINTS } from "./paints";
 import { patternGeometry } from "./pattern";
-import { DEFAULT_ROTATION, RUG_TEXTURES, TEXTURE_ASPECT, makeTexture } from "./textures";
+import { DEFAULT_ROTATION, RUG_TEXTURES, TEXTURE_ASPECT, clearAllTextures, makeTexture } from "./textures";
 
 /** Alle navngitte materialer (bibliotek + malingspalett). */
 export const allMaterials = (): Record<string, MaterialSpec> => ({ ...MATERIALS, ...PAINTS });
@@ -56,6 +56,7 @@ export function uvParams(ref: MaterialRef | undefined): UVParams {
 }
 
 const matCache = new Map<string, THREE.Material>();
+const outdoorMatCache = new Map<string, THREE.Material>();
 const imgCache = new Map<string, THREE.Texture>();
 const loader = typeof document !== "undefined" ? new THREE.TextureLoader() : null;
 
@@ -66,7 +67,7 @@ function loadImage(url: string, repeat: boolean): THREE.Texture | null {
   if (hit) return hit;
   const tex = loader.load(url, undefined, undefined, () => console.warn(`[boligdesign] Fant ikke bilde ${url}`));
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 8;
+  tex.anisotropy = 4;
   if (repeat) {
     tex.wrapS = THREE.RepeatWrapping;
     tex.wrapT = THREE.RepeatWrapping;
@@ -97,7 +98,6 @@ export function getMaterial(ref: MaterialRef | undefined, fallback: MaterialRef 
     params.transparent = true;
     params.opacity = s.opacity;
     params.depthWrite = false;
-    params.side = THREE.DoubleSide;
   }
   if (s.emissive) {
     params.emissive = new THREE.Color(s.emissive);
@@ -121,10 +121,38 @@ export function getMaterial(ref: MaterialRef | undefined, fallback: MaterialRef 
   return mat;
 }
 
+/** Lettvekts Lambert-materiale for utendørs nabolag (ingen tung PBR/IBL/bump-beregning ut av vinduet). */
+export function getOutdoorMaterial(ref: MaterialRef | undefined, fallback: MaterialRef = "#c8c4bc"): THREE.Material {
+  const key = materialKey(ref ?? fallback);
+  const hit = outdoorMatCache.get(key);
+  if (hit) return hit;
+  const s = resolveSpec(ref, fallback);
+  const tex = s.image ? loadImage(s.image, s.textureScale !== undefined) : makeTexture(s);
+  const mat = new THREE.MeshLambertMaterial({
+    color: tex ? 0xffffff : new THREE.Color(s.color ?? "#c8c4bc"),
+    map: tex ?? null,
+    side: THREE.FrontSide,
+  });
+  mat.name = `out:${key}`;
+  outdoorMatCache.set(key, mat);
+  return mat;
+}
+
 export const isTransparent = (ref: MaterialRef | undefined) => {
   const s = resolveSpec(ref);
   return s.opacity !== undefined && s.opacity < 1;
 };
+
+/** Frigjør alle teksturer og materialer ved boligbytte så VRAM ikke vokser over tid. */
+export function clearMaterialCache() {
+  for (const tex of imgCache.values()) tex.dispose();
+  imgCache.clear();
+  for (const mat of matCache.values()) mat.dispose();
+  matCache.clear();
+  for (const mat of outdoorMatCache.values()) mat.dispose();
+  outdoorMatCache.clear();
+  clearAllTextures();
+}
 
 /** Farge som CSS-streng (for UI-swatches og plan-farger). */
 export const swatch = (ref: MaterialRef | undefined) => resolveSpec(ref).color ?? "#ccc";
