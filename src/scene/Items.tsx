@@ -1,8 +1,10 @@
-import { Component, Suspense, useMemo, type ReactNode } from "react";
+import { Component, Suspense, useEffect, useMemo, type ReactNode } from "react";
+import { useThree } from "@react-three/fiber";
+import { Reflector } from "three/examples/jsm/objects/Reflector.js";
 import { useGLTF } from "@react-three/drei";
 import * as THREE from "three";
 import type { Home, Item, Level } from "../model/types";
-import { buildProp, type BuiltLight, type PropDef } from "../props/engine";
+import { buildProp, type PropDef } from "../props/engine";
 import { getMaterial } from "../materials/resolve";
 import { useApp } from "../state/store";
 import { useData } from "../state/data";
@@ -44,20 +46,124 @@ export function resolveItem(home: Home, level: Level, item: Item, def: PropDef |
   };
 }
 
-/** Lampelys. intensity 1 ≈ 800 lm, skalert til scenens sol-skala. */
-function PropLight({ l }: { l: BuiltLight }) {
+interface WorldLight {
+  position: THREE.Vector3;
+  direction: THREE.Vector3;
+  color: THREE.Color;
+  intensity: number;
+  distance: number;
+  spot: boolean;
+  angle: number;
+  penumbra: number;
+}
+
+const MAX_POINT_LIGHTS = 8;
+const MAX_SPOT_LIGHTS = 6;
+
+/** Slå sammen tette lyskilder av samme type (f.eks. 6 skinnespotter → 2) og begrens totalantallet. */
+function clusterLights(raw: WorldLight[]): WorldLight[] {
+  const mergeKind = (list: WorldLight[], radius: number, limit: number): WorldLight[] => {
+    const groups: { items: WorldLight[]; center: THREE.Vector3 }[] = [];
+    for (const l of list) {
+      let best: { items: WorldLight[]; center: THREE.Vector3 } | null = null;
+      let bestDist = radius;
+      for (const g of groups) {
+        const d = g.center.distanceTo(l.position);
+        if (d < bestDist) {
+          best = g;
+          bestDist = d;
+        }
+      }
+      if (best) {
+        best.items.push(l);
+        best.center.set(0, 0, 0);
+        for (const it of best.items) best.center.add(it.position);
+        best.center.divideScalar(best.items.length);
+      } else {
+        groups.push({ items: [l], center: l.position.clone() });
+      }
+    }
+    const merged = groups.map(({ items }) => {
+      if (items.length === 1) return items[0];
+      const pos = new THREE.Vector3();
+      const dir = new THREE.Vector3();
+      const col = new THREE.Color(0, 0, 0);
+      let sumI = 0;
+      let maxDist = 0;
+      let maxAngle = 0;
+      let maxPen = 0;
+      for (const it of items) {
+        const w = Math.max(0.05, it.intensity);
+        pos.addScaledVector(it.position, w);
+        dir.addScaledVector(it.direction, w);
+        col.r += it.color.r * w;
+        col.g += it.color.g * w;
+        col.b += it.color.b * w;
+        sumI += it.intensity;
+        if (it.distance > maxDist) maxDist = it.distance;
+        if (it.angle > maxAngle) maxAngle = it.angle;
+        if (it.penumbra > maxPen) maxPen = it.penumbra;
+      }
+      const totalW = items.reduce((a, it) => a + Math.max(0.05, it.intensity), 0) || 1;
+      pos.divideScalar(totalW);
+      if (dir.lengthSq() > 1e-6) dir.normalize();
+      else dir.set(0, -1, 0);
+      col.r /= totalW;
+      col.g /= totalW;
+      col.b /= totalW;
+      const combinedI = sumI * (items.length > 2 ? 0.78 : 0.9);
+      return {
+        position: pos,
+        direction: dir,
+        color: col,
+        intensity: combinedI,
+        distance: maxDist + 0.6,
+        spot: items[0].spot,
+        angle: Math.min(115, maxAngle + 14),
+        penumbra: Math.max(0.55, maxPen),
+      };
+    });
+    return merged.sort((a, b) => b.intensity - a.intensity).slice(0, limit);
+  };
+
+  const points = raw.filter((l) => !l.spot);
+  const spots = raw.filter((l) => l.spot);
+  return [...mergeKind(points, 1.15, MAX_POINT_LIGHTS), ...mergeKind(spots, 1.25, MAX_SPOT_LIGHTS)];
+}
+
+/** Lampelys. Holdes alltid mountet (intensity=0 når av) for å unngå shader-rekompilering ved av/på. */
+function PropLight({ l, scale, on }: { l: WorldLight; scale: number; on: boolean }) {
   const target = useMemo(() => {
     const o = new THREE.Object3D();
     o.position.copy(l.position).add(l.direction);
     return o;
-  }, [l]);
-  if (!l.spot) return <pointLight position={l.position} color={l.color} intensity={l.intensity * 4} distance={l.distance} decay={2} />;
+  }, [l.position, l.direction]);
+  if (!l.spot) {
+    return (
+      <pointLight
+        position={l.position}
+        color={l.color}
+        intensity={on ? l.intensity * 1.9 * scale : 0}
+        distance={l.distance}
+        decay={2}
+      />
+    );
+  }
   const half = THREE.MathUtils.degToRad(Math.min(170, l.angle) / 2);
-  const concentration = 2 / (1 - Math.cos(half)); // samme lumen i smalere kjegle → sterkere
+  const concentration = 2 / (1 - Math.cos(half));
   return (
     <>
       <primitive object={target} />
-      <spotLight position={l.position} target={target} color={l.color} intensity={l.intensity * 2 * concentration} distance={l.distance} angle={half} penumbra={l.penumbra} decay={2} />
+      <spotLight
+        position={l.position}
+        target={target}
+        color={l.color}
+        intensity={on ? l.intensity * 1.3 * concentration * scale : 0}
+        distance={l.distance}
+        angle={half}
+        penumbra={l.penumbra}
+        decay={2}
+      />
     </>
   );
 }
@@ -135,7 +241,31 @@ function ModelInstance({ r, levelId, pickable }: { r: ResolvedItem; levelId: str
   );
 }
 
-function PropInstance({ r, levelId, lights, pickable }: { r: ResolvedItem; levelId: string; lights: boolean; pickable: boolean }) {
+/** Refleksjonsplanet ligger i front av glasset, uavhengig av rammens dybde. */
+function MirrorSurface({ geometry }: { geometry: THREE.BufferGeometry }) {
+  const camera = useThree(s => s.camera);
+  const mirror = useMemo(() => {
+    const glass = geometry.clone();
+    glass.computeBoundingBox();
+    const z = glass.boundingBox!.max.z;
+    glass.translate(0, 0, -z);
+    const surface = new Reflector(glass, { color: 0xb7b7b7, multisample: 0 });
+    surface.position.z = z;
+    const render = surface.onBeforeRender.bind(surface);
+    surface.onBeforeRender = (...args) => {
+      // Hindre rekursjon når to speil ser hverandre.
+      if (args[2] === camera) render(...args);
+    };
+    return surface;
+  }, [geometry, camera]);
+  useEffect(() => () => {
+    mirror.geometry.dispose();
+    mirror.dispose();
+  }, [mirror]);
+  return <primitive object={mirror} />;
+}
+
+function PropInstance({ r, levelId, pickable }: { r: ResolvedItem; levelId: string; pickable: boolean }) {
   if (r.item.prop === "model") return <ModelInstance r={r} levelId={levelId} pickable={pickable} />;
   const gen = useData((s) => s.propGeneration);
   const built = useMemo(() => (r.def ? buildProp(r.def, r.item.params, gen) : null), [r.def, r.item.params, gen]);
@@ -158,27 +288,60 @@ function PropInstance({ r, levelId, lights, pickable }: { r: ResolvedItem; level
       userData={{ target }}
       onClick={pickable ? (e) => select(e, target) : undefined}
     >
-      {built.meshes.map((m, i) => (
-        <mesh key={i} geometry={m.geometry} material={getMaterial(m.material)} castShadow={m.castShadow} receiveShadow />
-      ))}
-      {lights && built.lights.map((l, i) => <PropLight key={`l${i}`} l={l} />)}
+      {built.meshes.map((m, i) => {
+        if (!pickable && m.material === "mirror" && r.item.params?.reflect) {
+          return <MirrorSurface key={i} geometry={m.geometry} />;
+        }
+        return <mesh key={i} geometry={m.geometry} material={getMaterial(m.material)} castShadow={m.castShadow} receiveShadow />;
+      })}
     </group>
   );
 }
 
 export function LevelItems({ home, level, props }: { home: Home; level: Level; props: Map<string, PropDef> }) {
-  const lightsOn = useApp((s) => s.lightsOn === "on" ||
-    (s.lightsOn === "auto" && sunAltitude(s.date, s.minutes, home.location) < 2));
+  const alt = useApp((s) => sunAltitude(s.date, s.minutes, home.location));
+  const lightsOn = useApp((s) => s.lightsOn === "on" || (s.lightsOn === "auto" && alt < 2));
+  const lightScale = 1 - 0.5 * THREE.MathUtils.smoothstep(alt, -1, 8);
   const gen = useData((s) => s.propGeneration);
   const view = useApp((s) => s.view);
   const resolved = useMemo(
     () => (level.items ?? []).map((it) => resolveItem(home, level, it, props.get(it.prop), gen)),
     [home, level, props, gen],
   );
+  const lights = useMemo(() => {
+    const raw: WorldLight[] = [];
+    const q = new THREE.Quaternion();
+    const yAxis = new THREE.Vector3(0, 1, 0);
+    for (const r of resolved) {
+      if (!r.def || r.item.prop === "model") continue;
+      const built = buildProp(r.def, r.item.params, gen);
+      if (!built.lights.length) continue;
+      q.setFromAxisAngle(yAxis, r.rotationY);
+      for (const l of built.lights) {
+        const pos = l.position.clone().multiplyScalar(r.scale).applyQuaternion(q).add(r.position);
+        const dir = l.direction.clone().applyQuaternion(q).normalize();
+        raw.push({
+          position: pos,
+          direction: dir,
+          color: new THREE.Color(l.color),
+          intensity: l.intensity,
+          distance: l.distance * r.scale,
+          spot: l.spot,
+          angle: l.angle,
+          penumbra: l.penumbra,
+        });
+      }
+    }
+    return clusterLights(raw);
+  }, [resolved, gen]);
+
   return (
     <>
       {resolved.map((r) => (
-        <PropInstance key={r.item.id} r={r} levelId={level.id} lights={lightsOn} pickable={view !== "pov"} />
+        <PropInstance key={r.item.id} r={r} levelId={level.id} pickable={view !== "pov"} />
+      ))}
+      {lights.map((l, i) => (
+        <PropLight key={`lvl-l-${i}`} l={l} scale={lightScale} on={lightsOn} />
       ))}
     </>
   );

@@ -138,6 +138,7 @@ function Exposure() {
 
 export function Scene() {
   const view = useApp((s) => s.view);
+  const quality = useApp((s) => s.quality);
   const dataGen = useData((s) => s.dataGeneration);
   const propGen = useData((s) => s.propGeneration);
   const set = useApp((s) => s.set);
@@ -149,7 +150,7 @@ export function Scene() {
     <Canvas
       shadows={{ type: THREE.PCFShadowMap }}
       gl={glProps}
-      dpr={[1, 2]}
+      dpr={quality === "high" ? [1, 1.5] : 1}
       onPointerMissed={() => {
         if (!wasDrag()) set({ selection: null });
       }}

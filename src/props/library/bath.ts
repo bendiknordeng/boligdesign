@@ -414,6 +414,7 @@ export const mirror = defineProp({
     frameMaterial: "brushed-brass" as MaterialRef,
     cabinet: false,
     cabinetDepth: 0.14,
+    reflect: false,
     cabinetMaterial: "white-matte" as MaterialRef,
     light: false,
   },
@@ -426,6 +427,7 @@ export const mirror = defineProp({
     cabinet: "Speilskap (alltid rektangulært) med to speildører",
     cabinetDepth: "Dybde på speilskap (m)",
     cabinetMaterial: "Speilskapets korpus",
+    reflect: "Vis rommet i speilet i Inne-modus",
     light: "Lyslist over speilet",
   },
   build: (p) => {
