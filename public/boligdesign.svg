@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <title>Boligdesign</title>
+  <rect width="64" height="64" rx="15" fill="#20231f"/>
+  <path fill="#faf7ed" fill-rule="evenodd" d="M14 22 32 9l16 12v7q0 4-4 6 7 2 7 9 0 10-12 10H14zm8 4v4h14q4 0 4-4v-1l-8-6zm0 11v9h16q5 0 5-4.5T38 37z"/>
+</svg>
