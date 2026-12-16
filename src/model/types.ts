@@ -113,6 +113,8 @@ export interface MaterialSpec {
    * og referer som "/homes/<id>/assets/fil.jpg". Strekkes over flaten (uv "fit") på props.
    */
   image?: string;
+  /** Lydløs video i sløyfe i POV. Bruk image som stillbilde i øvrige visninger. */
+  video?: string;
 }
 
 /** Navn fra materialbiblioteket ("oak", "boucle-cream"), "#hex" eller inline spesifikasjon. */

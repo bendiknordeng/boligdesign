@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Line } from "@react-three/drei";
 import { Label } from "./Labels";
 import { useThree } from "@react-three/fiber";
@@ -6,11 +6,14 @@ import * as THREE from "three";
 import type { Home, Level, Vec2, Vec3 } from "../model/types";
 import { bounds, interiorPoint, polygonArea, roomArea } from "../model/geometry";
 import { useApp } from "../state/store";
+import { useData } from "../state/data";
+import type { PropDef } from "../props/engine";
 import { openingDefaults, levelHeight, wallFrame, wallSides, wallThickness } from "./architecture";
 import { useActiveLevel } from "./useHome";
 import { wasDrag } from "./dragGuard";
 import { targetKey } from "./ArchView";
 import { accessLayout } from "./Site";
+import { fmtCm, fmtDimsCm, itemClearances, itemDimensions } from "./dimensions";
 
 const fmt = (m: number) => m.toFixed(2).replace(".", ",");
 
@@ -148,10 +151,10 @@ export function PlanDimensions({ home, level }: { home: Home; level: Level }) {
   );
 }
 
-/** Ramme rundt valgt element + mål på valgt møbel. */
-export function SelectionBox() {
+/** Ramme rundt valgt element + eksakte lokale mål og fri passasje (klaring) rundt valgt møbel. */
+export function SelectionBox({ home, props }: { home: Home; props: Map<string, PropDef> }) {
   const selection = useApp((s) => s.selection);
-  const view = useApp((s) => s.view);
+  const propGen = useData((s) => s.propGeneration);
   const { scene } = useThree();
   const [box, setBox] = useState<THREE.Box3 | null>(null);
   useEffect(() => {
@@ -169,6 +172,18 @@ export function SelectionBox() {
     const id = setInterval(update, 600);
     return () => clearInterval(id);
   }, [selection, scene]);
+
+  const itemContext = useMemo(() => {
+    if (!selection || selection.kind !== "item") return null;
+    const level = home.levels.find((l) => l.id === selection.level);
+    const item = level?.items?.find((i) => i.id === selection.id);
+    if (!level || !item) return null;
+    const def = props.get(item.prop);
+    const dims = itemDimensions(def, item, propGen);
+    const clearances = itemClearances(home, level, item, props, propGen).filter((c) => c.dist >= 0.04);
+    return { dims, clearances };
+  }, [home, props, selection, propGen]);
+
   if (!box || !selection || selection.kind === "ground") return null;
   const { min, max } = box;
   const size = box.getSize(new THREE.Vector3());
@@ -186,17 +201,157 @@ export function SelectionBox() {
         brackets.push([[x + sx * lx, y, z], [x, y, z], [x, y + sy * ly, z]]);
         brackets.push([[x, y, z], [x, y, z + sz * lz]]);
       }
+
+  const dimsLabel = itemContext?.dims
+    ? fmtDimsCm(itemContext.dims.w, itemContext.dims.d, itemContext.dims.h)
+    : fmtDimsCm(size.x, size.z, size.y);
+
   return (
     <group>
       {brackets.map((pts, i) => (
         <Line key={i} points={pts} color="#1d1c19" lineWidth={1.4} transparent opacity={0.75} depthTest={false} renderOrder={10} />
       ))}
-      {selection.kind === "item" && view !== "pov" && (
-        <Label position={[(min.x + max.x) / 2, min.y, max.z]} priority={20}>
-          <div className="sel-dims">
-            {fmt(size.x)} × {fmt(size.z)} × {fmt(size.y)}
-          </div>
-        </Label>
+      {selection.kind === "item" && (
+        <>
+          <Label position={[(min.x + max.x) / 2, min.y, max.z]} priority={20}>
+            <div className="sel-dims">{dimsLabel}</div>
+          </Label>
+          {itemContext?.clearances.map((c) => {
+            const tight = c.dist < 0.6;
+            const color = tight ? "#c85a32" : "#3a6b5c";
+            const mid: Vec3 = [(c.from[0] + c.to[0]) / 2, c.y + 0.02, -(c.from[1] + c.to[1]) / 2];
+            return (
+              <group key={`clr-${c.dir}`}>
+                <Line
+                  points={[
+                    [c.from[0], c.y, -c.from[1]],
+                    [c.to[0], c.y, -c.to[1]],
+                  ]}
+                  color={color}
+                  lineWidth={1.3}
+                  dashed
+                  dashSize={0.07}
+                  gapSize={0.05}
+                  depthTest={false}
+                  renderOrder={11}
+                />
+                <Label position={mid} priority={15}>
+                  <div className={`clr-label ${tight ? "tight" : ""}`}>{fmtCm(c.dist)}</div>
+                </Label>
+              </group>
+            );
+          })}
+        </>
+      )}
+    </group>
+  );
+}
+
+/** Interaktivt målebånd (R): klikk punkt A og B i Plan eller 3D for eksakt avstand. */
+export function MeasureTool({ level }: { level: Level | undefined }) {
+  const active = useApp((s) => s.measureMode);
+  const { gl, camera, scene, invalidate } = useThree();
+  const [pts, setPts] = useState<[THREE.Vector3 | null, THREE.Vector3 | null]>([null, null]);
+  const [hover, setHover] = useState<THREE.Vector3 | null>(null);
+  const ptsRef = useRef(pts);
+  ptsRef.current = pts;
+
+  useEffect(() => {
+    if (!active) {
+      setPts([null, null]);
+      setHover(null);
+      return;
+    }
+    const el = gl.domElement;
+    const surface = el.parentElement ?? el;
+    const prevCursor = surface.style.cursor;
+    surface.style.cursor = "crosshair";
+    const ray = new THREE.Raycaster();
+    const planeY = level?.elevation ?? 0;
+    const floorPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -planeY);
+
+    const pick = (e: PointerEvent): THREE.Vector3 | null => {
+      const r = el.getBoundingClientRect();
+      const ndc = new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+      ray.setFromCamera(ndc, camera);
+      const hits = ray.intersectObjects(scene.children, true);
+      for (const h of hits) {
+        const obj = h.object as THREE.Mesh;
+        if (!obj.isMesh || !obj.visible) continue;
+        const mat = Array.isArray(obj.material) ? obj.material[0] : obj.material;
+        if (mat && (mat.colorWrite === false || mat.transparent)) continue;
+        return h.point.clone();
+      }
+      const p = new THREE.Vector3();
+      return ray.ray.intersectPlane(floorPlane, p) ? p : null;
+    };
+
+    const onClick = (e: PointerEvent) => {
+      if (e.button !== 0 || wasDrag()) return;
+      if (e.target !== el && e.target !== surface) return;
+      const p = pick(e);
+      if (!p) return;
+      const [a, b] = ptsRef.current;
+      if (!a || b) setPts([p, null]);
+      else setPts([a, p]);
+      invalidate();
+    };
+    const onMove = (e: PointerEvent) => {
+      const [a, b] = ptsRef.current;
+      if (!a || b) return;
+      const p = pick(e);
+      if (p) {
+        setHover(p);
+        invalidate();
+      }
+    };
+    surface.addEventListener("pointerup", onClick);
+    surface.addEventListener("pointermove", onMove, { passive: true });
+    return () => {
+      surface.style.cursor = prevCursor;
+      surface.removeEventListener("pointerup", onClick);
+      surface.removeEventListener("pointermove", onMove);
+    };
+  }, [active, gl, camera, scene, level?.elevation, invalidate]);
+
+  if (!active || !pts[0]) return null;
+  const a = pts[0];
+  const b = pts[1] ?? hover;
+  const dist = b ? a.distanceTo(b) : 0;
+  const horiz = b ? Math.hypot(b.x - a.x, b.z - a.z) : 0;
+  const dy = b ? Math.abs(b.y - a.y) : 0;
+  const mid: Vec3 = b ? [(a.x + b.x) / 2, (a.y + b.y) / 2 + 0.08, (a.z + b.z) / 2] : [a.x, a.y + 0.08, a.z];
+
+  return (
+    <group>
+      <mesh position={a} renderOrder={15}>
+        <sphereGeometry args={[0.045, 12, 12]} />
+        <meshBasicMaterial color="#c85a32" depthTest={false} />
+      </mesh>
+      {b && (
+        <>
+          <mesh position={b} renderOrder={15}>
+            <sphereGeometry args={[0.045, 12, 12]} />
+            <meshBasicMaterial color="#c85a32" depthTest={false} />
+          </mesh>
+          <Line
+            points={[
+              [a.x, a.y, a.z],
+              [b.x, b.y, b.z],
+            ]}
+            color="#c85a32"
+            lineWidth={2.2}
+            depthTest={false}
+            renderOrder={14}
+          />
+          <Label position={mid} priority={40}>
+            <div className="measure-label">
+              {dist >= 1 ? `${fmt(dist)} m` : fmtCm(dist)}
+              {dist >= 1 && <span className="measure-sub"> ({fmtCm(dist)})</span>}
+              {dy > 0.03 && horiz > 0.03 && <span className="measure-sub"> · Δh {fmtCm(dy)}</span>}
+            </div>
+          </Label>
+        </>
       )}
     </group>
   );

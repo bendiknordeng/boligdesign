@@ -1,5 +1,5 @@
 import { box, cyl, defineProp, rep, type Part } from "../engine";
-import type { MaterialRef, MaterialSpec } from "../../model/types";
+import type { MaterialRef } from "../../model/types";
 import { SATIN_STEEL, rod } from "./_kit";
 import { washerParts } from "./bath";
 
@@ -82,12 +82,14 @@ export const tv = defineProp({
     mount: "wall" as "wall" | "stand" | "easel",
     /** Bilde på skjermen, f.eks. "/homes/<id>/assets/tv.jpg". "" = svart skjerm. */
     image: "",
+    video: "",
     frameMaterial: "black-matte" as MaterialRef,
     standMaterial: "anthracite-alu" as MaterialRef,
   },
   docs: {
     inches: "Skjermdiagonal i tommer (43, 55, 65, 75, 85 …)",
     mount: "wall (på vegg), stand (fot, står på TV-benk – bruk elevation = benkens høyde), easel (gulvstativ med tre ben)",
+    video: "Videofil i POV (valgfritt, lydløs sløyfe)",
     image: "Bilde-URL vist på skjermen ('' = avslått/svart)",
     frameMaterial: "Ramme/bakside",
     standMaterial: "Fot/stativ",
@@ -98,7 +100,9 @@ export const tv = defineProp({
     const W = sw + 2 * bezel;
     const H = sh + 2 * bezel;
     const T = p.mount === "wall" ? 0.03 : 0.045;
-    const screen: MaterialRef = p.image ? ({ image: p.image, roughness: 0.2 } as MaterialSpec) : "screen-black";
+    const screen: MaterialRef = p.image || p.video
+      ? { image: p.image, video: p.video, roughness: 0.2, color: "#111111" }
+      : "screen-black";
     const panel = (y: number, z: number): Part[] => [
       box([W, H, T], p.frameMaterial, { at: [0, y, z], r: 0.004 }),
       box([sw, sh, 0.002], screen, { at: [0, y + bezel, z + T / 2], uv: "fit", noShadow: true }),

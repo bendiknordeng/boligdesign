@@ -310,7 +310,7 @@ function texFabric(s: MaterialSpec): PixelFn {
   return (u, v) => {
     const w = Math.sin(u * Math.PI * 2 * 64) * Math.sin(v * Math.PI * 2 * 64);
     const n = fbm(u, v, 8, 3, 1);
-    return mul(base, 0.92 + w * 0.04 + n * 0.12);
+    return mul(base, 0.96 + w * 0.035 + n * 0.035);
   };
 }
 
@@ -636,7 +636,7 @@ function patternCanvas(s: MaterialSpec): HTMLCanvasElement {
   const p = s.pattern!;
   const g = patternGeometry(p);
   const { grout, groutColor } = patternDefaults(s);
-  const pxPerM = Math.min(512, 768 / Math.max(g.px, g.py));
+  const pxPerM = Math.min(600, 1024 / Math.max(g.px, g.py));
   const W = Math.max(64, Math.round(g.px * pxPerM));
   const H = Math.max(64, Math.round(g.py * pxPerM));
   const base = toRGB(s.color, "#e9e5de");
@@ -689,7 +689,7 @@ export function makeTexture(spec: MaterialSpec): THREE.CanvasTexture | null {
     tex.wrapS = THREE.RepeatWrapping;
     tex.wrapT = THREE.RepeatWrapping;
     tex.colorSpace = THREE.SRGBColorSpace;
-    tex.anisotropy = 4;
+    tex.anisotropy = 8;
     cache.set(key, tex);
     return tex;
   }
@@ -700,14 +700,14 @@ export function makeTexture(spec: MaterialSpec): THREE.CanvasTexture | null {
   if (hit) return hit;
   const painter = PAINTERS[kind];
   if (!painter) return null;
-  const size = HIGH_RES.has(kind) ? 512 : 384;
+  const size = HIGH_RES.has(kind) ? 1024 : 512;
   const aspect = TEXTURE_ASPECT[kind] ?? 1;
   const canvas = paint(size, painter(spec), Math.round(size / aspect));
   const tex = new THREE.CanvasTexture(canvas);
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 4;
+  tex.anisotropy = 8;
   tex.generateMipmaps = true;
   cache.set(key, tex);
   return tex;

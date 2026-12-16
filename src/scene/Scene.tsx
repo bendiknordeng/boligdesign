@@ -1,6 +1,7 @@
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
-import { EffectComposer, N8AO } from "@react-three/postprocessing";
+import { EffectComposer, N8AO, SMAA } from "@react-three/postprocessing";
+import { SMAAPreset } from "postprocessing";
 import * as THREE from "three";
 import { useApp } from "../state/store";
 import { useActiveHome, useActiveLevel, useProps } from "./useHome";
@@ -10,7 +11,7 @@ import { SunLighting } from "./Sun";
 import { LevelArchitecture, ShadowShell } from "./ArchView";
 import { LevelItems } from "./Items";
 import { Site } from "./Site";
-import { AccessLabels, AnnotationPins, PlanDimensions, RoomLabels, SelectionBox } from "./Overlays";
+import { AccessLabels, AnnotationPins, MeasureTool, PlanDimensions, RoomLabels, SelectionBox } from "./Overlays";
 import { OrbitCamera, PlanCamera, PovCamera } from "./Cameras";
 import type { BuildOpts } from "./architecture";
 import { Labels } from "./Labels";
@@ -67,7 +68,7 @@ function CenterProbe() {
   return null;
 }
 
-function HomeScene() {
+function HomeScene({ settled }: { settled: boolean }) {
   const { entry, version, home } = useActiveHome();
   const { level: active, all, levels } = useActiveLevel(home);
   const view = useApp((s) => s.view);
@@ -96,6 +97,8 @@ function HomeScene() {
   const homeKey = `${entry.id}/${version.id}`;
   const povLevel = activeLevel ?? levels[0];
 
+  const hq = quality === "ultra" || (quality === "high" && settled);
+
   return (
     <>
       <SunLighting home={home} />
@@ -114,14 +117,25 @@ function HomeScene() {
       {!pov && !all && activeLevel && showLabels && Math.abs(activeLevel.elevation) < 0.05 && <AccessLabels home={home} />}
       {view === "plan" && !all && activeLevel && showDims && <PlanDimensions home={home} level={activeLevel} />}
       {showAnnotations && <AnnotationPins home={home} />}
-      <SelectionBox />
+      <SelectionBox home={home} props={props} />
+      <MeasureTool level={activeLevel} />
       <CompassProbe northAngle={home.northAngle ?? 0} />
       {view === "plan" && <PlanCamera home={home} homeKey={homeKey} level={activeLevel} />}
       {view === "orbit" && <OrbitCamera home={home} homeKey={homeKey} level={activeLevel} />}
       {pov && povLevel && <PovCamera home={home} homeKey={homeKey} level={povLevel} props={props} />}
-      {quality === "high" && view !== "plan" && (
-        <EffectComposer multisampling={4} enableNormalPass={false}>
-          <N8AO aoRadius={0.45} intensity={2.0} distanceFalloff={0.8} halfRes depthAwareUpsampling={false} aoSamples={6} denoiseSamples={2} denoiseRadius={8} />
+      {quality !== "fast" && view !== "plan" && (
+        <EffectComposer multisampling={0} enableNormalPass={false}>
+          <N8AO
+            aoRadius={0.6}
+            intensity={1.7}
+            distanceFalloff={0.85}
+            halfRes={!hq}
+            depthAwareUpsampling
+            aoSamples={hq ? 64 : 8}
+            denoiseSamples={hq ? 16 : 4}
+            denoiseRadius={hq ? 6 : 10}
+          />
+          <SMAA preset={SMAAPreset.MEDIUM} />
         </EffectComposer>
       )}
     </>
@@ -167,7 +181,8 @@ function isSceneStateChange(a: ReturnType<typeof useApp.getState>, b: ReturnType
     a.focusRequest !== b.focusRequest ||
     a.galleryCategory !== b.galleryCategory ||
     a.viewpoint !== b.viewpoint ||
-    a.cam !== b.cam
+    a.cam !== b.cam ||
+    a.measureMode !== b.measureMode
   );
 }
 
@@ -237,6 +252,7 @@ export function Scene() {
       if (e.buttons !== 0 && inCanvas(e)) wake(750);
     };
     const onKey = (e: KeyboardEvent) => {
+      if (e.key.toLowerCase() === "p") return;
       const t = e.target as HTMLElement | null;
       if (t?.closest?.("input, textarea, select, dialog")) return;
       wake(750);
@@ -284,7 +300,7 @@ export function Scene() {
       frameloop={frameloop}
       shadows={{ type: THREE.PCFShadowMap }}
       gl={glProps}
-      dpr={quality === "high" ? [1, 1.25] : 1}
+      dpr={quality === "fast" ? 1 : [1, 2]}
       onPointerMissed={() => {
         if (!wasDrag()) set({ selection: null });
       }}
@@ -293,7 +309,7 @@ export function Scene() {
       <Exposure />
       <InvalidateOnState />
       <SceneErrorBoundary resetKey={`${dataGen}-${propGen}-${view}`}>
-        <Suspense fallback={null}>{view === "gallery" ? <Gallery /> : <Labels><HomeScene key={homeId} /></Labels>}</Suspense>
+        <Suspense fallback={null}>{view === "gallery" ? <Gallery /> : <Labels><HomeScene key={homeId} settled={!active && !playing} /></Labels>}</Suspense>
       </SceneErrorBoundary>
       <ReadySignal />
       <CenterProbe />

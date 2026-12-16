@@ -413,6 +413,25 @@ button:focus-visible, a:focus-visible, input:focus-visible, summary:focus-visibl
 .lamp-state.auto {
   opacity: 0.7;
 }
+.quality-state {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.hq-badge {
+  position: absolute;
+  right: -7px;
+  bottom: -6px;
+  font-size: 7.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  line-height: 1;
+  padding: 1.5px 3px;
+  border-radius: 3px;
+  background: var(--accent);
+  color: #fff;
+}
 
 /* ── Kompass ── */
 .compass {
@@ -697,14 +716,288 @@ button:focus-visible, a:focus-visible, input:focus-visible, summary:focus-visibl
 }
 .sel-dims {
   font-family: var(--mono);
-  font-size: 10px;
-  color: var(--ink-2);
-  background: rgba(243, 240, 233, 0.85);
-  padding: 1px 6px;
-  border-radius: 4px;
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--ink);
+  background: rgba(243, 240, 233, 0.94);
+  border: 1px solid var(--hair-2);
+  padding: 2px 7px;
+  border-radius: 5px;
   white-space: nowrap;
   transform: translateY(14px);
   pointer-events: none;
+}
+.clr-label {
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 500;
+  color: #245143;
+  background: rgba(243, 248, 245, 0.94);
+  border: 1px solid rgba(58, 107, 92, 0.35);
+  padding: 1px 5px;
+  border-radius: 4px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.clr-label.tight {
+  color: #9e3d1a;
+  background: rgba(254, 244, 239, 0.96);
+  border-color: rgba(200, 90, 50, 0.45);
+}
+.measure-label {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #fff;
+  background: #c85a32;
+  padding: 3px 8px;
+  border-radius: 6px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.18);
+  white-space: nowrap;
+  pointer-events: none;
+}
+.measure-sub {
+  font-weight: 400;
+  opacity: 0.9;
+}
+.insp-dims {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: rgba(29, 28, 25, 0.045);
+  border: 1px solid var(--hair);
+}
+.insp-dims-main {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 12px;
+}
+.insp-dims-main .k {
+  color: var(--ink-3);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.insp-dims-main .v {
+  font-family: var(--mono);
+  font-weight: 600;
+  color: var(--ink);
+  white-space: nowrap;
+}
+.insp-dims-sub {
+  margin-top: 3px;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--ink-3);
+}
+.insp-clearances {
+  margin-top: 7px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.clr-chip {
+  font-family: var(--mono);
+  font-size: 10px;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: rgba(58, 107, 92, 0.1);
+  color: #245143;
+}
+.clr-chip.tight {
+  background: rgba(200, 90, 50, 0.14);
+  color: #9e3d1a;
+}
+
+/* ── Måloversikt-modal ── */
+.dims-modal {
+  position: relative;
+  width: min(820px, 94vw);
+  max-height: min(720px, 86dvh);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: 16px;
+  background: var(--paper);
+  border: 1px solid var(--hair-2);
+  box-shadow: 0 24px 64px rgba(18, 17, 15, 0.24);
+  color: var(--ink);
+}
+.dims-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 16px 20px 12px;
+  border-bottom: 1px solid var(--hair);
+}
+.dims-head h2 {
+  margin: 0;
+  font-family: var(--serif);
+  font-size: 22px;
+  font-weight: 400;
+  line-height: 1.15;
+}
+.dims-sub {
+  margin: 2px 0 0;
+  font-size: 12px;
+  color: var(--ink-3);
+}
+.dims-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.dims-copy-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 11px;
+  border-radius: 8px;
+  border: 1px solid var(--hair-2);
+  background: var(--paper-2);
+  color: var(--ink);
+  font-size: 12px;
+  cursor: pointer;
+}
+.dims-copy-btn:hover {
+  background: #fff;
+}
+.dims-toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 20px;
+  border-bottom: 1px solid var(--hair);
+  flex-wrap: wrap;
+}
+.dims-tabs {
+  display: inline-flex;
+  padding: 3px;
+  border-radius: 9px;
+  background: rgba(29, 28, 25, 0.06);
+  gap: 2px;
+}
+.dims-tabs button {
+  border: 0;
+  background: transparent;
+  padding: 5px 12px;
+  border-radius: 7px;
+  font-size: 12px;
+  color: var(--ink-2);
+  cursor: pointer;
+}
+.dims-tabs button.on {
+  background: #fff;
+  color: var(--ink);
+  font-weight: 500;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+}
+.dims-search {
+  flex: 1 1 200px;
+  max-width: 280px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--hair-2);
+  background: #fff;
+  color: var(--ink);
+  font-size: 12.5px;
+}
+.dims-body {
+  overflow-y: auto;
+  padding: 14px 20px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.dims-note {
+  margin: 0;
+  font-size: 12px;
+  color: var(--ink-3);
+}
+.dims-group {
+  flex-shrink: 0;
+  border: 1px solid var(--hair);
+  border-radius: 11px;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.55);
+}
+.dims-group-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  padding: 8px 12px;
+  background: rgba(29, 28, 25, 0.035);
+  border-bottom: 1px solid var(--hair);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.dims-room-link {
+  border: 0;
+  background: none;
+  padding: 0;
+  font: inherit;
+  color: var(--ink);
+  cursor: pointer;
+}
+.dims-room-link:hover {
+  text-decoration: underline;
+}
+.dims-room-meta {
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--ink-3);
+}
+.dims-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+.dims-table th {
+  text-align: left;
+  padding: 6px 12px;
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--ink-3);
+  border-bottom: 1px solid var(--hair);
+}
+.dims-table td {
+  padding: 7px 12px;
+  border-bottom: 1px solid var(--hair);
+  vertical-align: middle;
+}
+.dims-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+.dims-table tbody tr {
+  cursor: pointer;
+}
+.dims-table tbody tr:hover {
+  background: rgba(200, 90, 50, 0.06);
+}
+.dims-item-name {
+  font-weight: 500;
+  margin-right: 7px;
+}
+.dims-item-id {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--ink-3);
+}
+.dims-table .mono {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+.dims-table .muted {
+  color: var(--ink-3);
+}
+.dims-warn {
+  color: #9e3d1a;
+  font-weight: 600;
 }
 .kv {
   display: flex;

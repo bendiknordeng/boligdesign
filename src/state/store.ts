@@ -5,6 +5,7 @@ import { fmtMinutes, todayOslo } from "../sun/sun";
 
 export type ViewMode = "plan" | "orbit" | "pov" | "gallery";
 export type WallMode = "full" | "cut" | "none";
+export type QualityMode = "fast" | "high" | "ultra";
 
 export interface PovRequest {
   /** Verdensposisjon for øyet. */
@@ -32,12 +33,13 @@ export interface AppState {
   date: string;
   minutes: number;
   playing: boolean;
-  quality: "high" | "fast";
+  quality: QualityMode;
   selection: (TargetRef & { point?: Vec3 }) | null;
   annotations: Annotation[];
   povRequest: PovRequest | null;
   focusRequest: { room?: string; nonce: number } | null;
-  panel: "rooms" | "tools" | "project" | "search" | "map" | "date" | null;
+  panel: "rooms" | "tools" | "project" | "search" | "map" | "date" | "dims" | null;
+  measureMode: boolean;
   helpOpen: boolean;
   galleryCategory: string;
   /** Kun for skjermbilder: skjul UI. */
@@ -79,7 +81,7 @@ export const useApp = create<AppState>((set) => ({
   date: params.get("date") ?? todayOslo(),
   minutes: parseTime(params.get("time")) ?? num("minutes", 14 * 60),
   playing: false,
-  quality: (params.get("q") as AppState["quality"]) ?? "high",
+  quality: (params.get("q") === "fast" || params.get("q") === "ultra" ? params.get("q") : "high") as QualityMode,
   trackpad: preferTrackpad(),
   moveView: null,
   zoomBy: null,
@@ -88,6 +90,7 @@ export const useApp = create<AppState>((set) => ({
   povRequest: null,
   focusRequest: params.get("room") ? { room: params.get("room")!, nonce: 1 } : null,
   panel: null,
+  measureMode: false,
   helpOpen: false,
   galleryCategory: params.get("cat") ?? "all",
   chrome: params.get("chrome") !== "0",

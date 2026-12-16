@@ -67,7 +67,7 @@ function loadImage(url: string, repeat: boolean): THREE.Texture | null {
   if (hit) return hit;
   const tex = loader.load(url, undefined, undefined, () => console.warn(`[boligdesign] Fant ikke bilde ${url}`));
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 4;
+  tex.anisotropy = 8;
   if (repeat) {
     tex.wrapS = THREE.RepeatWrapping;
     tex.wrapT = THREE.RepeatWrapping;

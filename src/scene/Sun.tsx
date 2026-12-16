@@ -165,7 +165,9 @@ export function SunLighting({ home }: { home: Home }) {
     scene.fog = null;
   }, [scene]);
 
-  const shadowSize = quality === "high" ? 2048 : 1024;
+  let shadowSize = 2048;
+  if (quality === "ultra") shadowSize = 4096;
+  else if (quality === "fast") shadowSize = 1024;
 
   // Oppdater kun skyggekartet når sol eller geometri faktisk endres (ikke 60 ganger/sek)
   useEffect(() => {

@@ -89,6 +89,16 @@ export const Icon = {
       <path d="M5.5 8.5L3 10l2.5 1.5M14.5 8.5L17 10l-2.5 1.5" />
     </svg>
   ),
+  ruler: () => (
+    <svg viewBox="0 0 20 20" width="18" height="18" {...P} aria-hidden="true">
+      <path d="M3.5 13.5L13.5 3.5l3 3-10 10zM6.5 10.5l1.5 1.5M9 8l1.2 1.2M11.5 5.5L13 7" />
+    </svg>
+  ),
+  table: () => (
+    <svg viewBox="0 0 20 20" width="18" height="18" {...P} aria-hidden="true">
+      <path d="M3 4h14v12H3zM3 8.5h14M8.5 8.5V16" />
+    </svg>
+  ),
   labels: () => (
     <svg viewBox="0 0 20 20" width="18" height="18" {...P}>
       <path d="M4 5h12M4 10h8M4 15h10" />

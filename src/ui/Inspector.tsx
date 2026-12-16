@@ -1,12 +1,14 @@
 import { useShallow } from "zustand/react/shallow";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useApp } from "../state/store";
+import { useData } from "../state/data";
 import { useActiveHome, useProps } from "../scene/useHome";
 import type { Home, Level, MaterialRef, TargetRef, WallFinish } from "../model/types";
-import { interiorPoint, polygonArea, roomArea, len2, pointInPolygon, toWorld } from "../model/geometry";
+import { bounds, interiorPoint, polygonArea, roomArea, len2, pointInPolygon, toWorld } from "../model/geometry";
 import { swatch } from "../materials/resolve";
 import { placeItem } from "../model/placement";
 import { levelHeight, openingDefaults, resolveDefaults, wallSides, wallThickness } from "../scene/architecture";
+import { fmtCm, fmtDimsCm, itemClearances, itemDimensions, type PropDimensions } from "../scene/dimensions";
 import { Icon } from "./icons";
 import { toast } from "./screenshot";
 import { newId, addAnnotation } from "./annotations";
@@ -174,13 +176,23 @@ export function Inspector() {
   const [saving, setSaving] = useState(false);
   const [more, setMore] = useState(false);
   const props = useProps(entry?.id);
+  const propGen = useData((d) => d.propGeneration);
   const t = s.selection;
+  const level = home?.levels.find((l) => l.id === t?.level);
+  const selectedItem = t?.kind === "item" ? level?.items?.find((i) => i.id === t.id) : undefined;
+  const itemDef = selectedItem ? props.get(selectedItem.prop) : undefined;
+  const itemDims = useMemo<PropDimensions | null>(
+    () => (selectedItem ? itemDimensions(itemDef, selectedItem, propGen) : null),
+    [selectedItem, itemDef, propGen],
+  );
+  const clearances = useMemo(
+    () => (home && level && selectedItem ? itemClearances(home, level, selectedItem, props, propGen) : []),
+    [home, level, selectedItem, props, propGen],
+  );
   if (!t || !home || !entry || !version) return null;
-  const level = home.levels.find((l) => l.id === t.level);
   let name: string | undefined = t.id;
   if (t.kind === "room") name = level?.rooms.find((r) => r.id === t.id)?.name;
-  const itemDef = t.kind === "item" ? props.get(level?.items?.find((i) => i.id === t.id)?.prop ?? "") : undefined;
-  if (t.kind === "item") name = level?.items?.find((i) => i.id === t.id)?.label ?? itemDef?.name ?? t.id;
+  if (t.kind === "item") name = selectedItem?.label ?? itemDef?.name ?? t.id;
   const ref = referenceText(home, entry.id, version.id, t);
   const text = drafts[ref] ?? "";
   const setText = (value: string) => setDrafts((prev) => ({ ...prev, [ref]: value }));
@@ -206,7 +218,11 @@ export function Inspector() {
     }
   };
 
-  const summary = summaryFor(home, level, t);
+  const summary = summaryFor(home, level, t, itemDims);
+  const nominalDiff =
+    itemDims?.nominal &&
+    ((itemDims.nominal.w !== undefined && Math.abs(itemDims.nominal.w - itemDims.w) > 0.025) ||
+      (itemDims.nominal.d !== undefined && Math.abs(itemDims.nominal.d - itemDims.d) > 0.025));
 
   return (
     <aside className="inspector">
@@ -218,6 +234,33 @@ export function Inspector() {
       </div>
       <div className="insp-name">{name}</div>
       {summary && <div className="insp-summary">{summary}</div>}
+      {itemDims && (
+        <div className="insp-dims">
+          <div className="insp-dims-main">
+            <span className="k">B × D × H</span>
+            <span className="v">{fmtDimsCm(itemDims.w, itemDims.d, itemDims.h)}</span>
+          </div>
+          {nominalDiff && itemDims.nominal && (
+            <div className="insp-dims-sub">
+              Oppgitt: {itemDims.nominal.w !== undefined ? fmtCm(itemDims.nominal.w) : "?"} ×{" "}
+              {itemDims.nominal.d !== undefined ? fmtCm(itemDims.nominal.d) : "?"}
+              {itemDims.nominal.h !== undefined ? ` × ${fmtCm(itemDims.nominal.h)}` : ""}
+            </div>
+          )}
+          {clearances.length > 0 && (
+            <div className="insp-clearances" title="Fri avstand til nærmeste vegg eller møbel">
+              {clearances.map((c) => {
+                const tight = c.dist >= 0.04 && c.dist < 0.6;
+                return (
+                  <span key={c.dir} className={`clr-chip ${tight ? "tight" : ""}`}>
+                    {c.dir}: {c.dist < 0.04 ? "mot vegg" : fmtCm(c.dist)}
+                  </span>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
       <div className="insp-actions">
         <button className="insp-more" aria-expanded={more} onClick={() => setMore(!more)}>
           {more ? "Skjul detaljer" : "Detaljer"} <Icon.chevron />
@@ -276,12 +319,13 @@ export function Inspector() {
 }
 
 /** Én linje med det viktigste om elementet. */
-function summaryFor(home: Home, level: Level | undefined, t: TargetRef): string | null {
+function summaryFor(home: Home, level: Level | undefined, t: TargetRef, itemDims?: PropDimensions | null): string | null {
   if (!level) return null;
   if (t.kind === "room") {
     const r = level.rooms.find((x) => x.id === t.id);
     if (!r) return null;
-    return `${fmt(roomArea(r))} m²${r.outdoor ? " · ute" : ""}`;
+    const b = bounds(r.polygon);
+    return `${fmtCm(b.w)} × ${fmtCm(b.h)} · ${fmt(roomArea(r))} m²${r.outdoor ? " · ute" : ""}`;
   }
   if (t.kind === "wall") {
     const w = level.walls?.find((x) => x.id === t.id);
@@ -298,6 +342,7 @@ function summaryFor(home: Home, level: Level | undefined, t: TargetRef): string 
   if (t.kind === "item") {
     const it = level.items?.find((x) => x.id === t.id);
     if (!it) return null;
+    if (itemDims) return `${it.id} · ${it.prop}`;
     const shown = Object.entries(it.params ?? {})
       .filter(([, v]) => typeof v !== "object")
       .slice(0, 3)

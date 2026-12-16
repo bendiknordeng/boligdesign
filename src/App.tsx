@@ -11,6 +11,7 @@ import { Timeline } from "./ui/Timeline";
 import { copyRawScreenshot, saveScreenshot, useScreenshotPreview, useToast } from "./ui/screenshot";
 import { SearchPanel } from "./ui/SearchPanel";
 import { MapPanel } from "./ui/MapPanel";
+import { DimensionsPanel } from "./ui/DimensionsPanel";
 import { Icon } from "./ui/icons";
 import { resetCamera, useApp, usePanel, type WallMode } from "./state/store";
 import { useActiveHome } from "./scene/useHome";
@@ -30,8 +31,8 @@ function useShortcuts() {
       const s = useApp.getState();
       const k = e.key.toLowerCase();
       if (s.helpOpen || (e.target as HTMLElement)?.closest?.("dialog")) return;
-      if (k === "escape" && s.panel) {
-        s.set({ panel: null });
+      if (k === "escape" && (s.panel || s.measureMode)) {
+        s.set({ panel: null, measureMode: false });
         return;
       }
       if ((e.target as HTMLElement)?.closest?.("input, textarea, select") || e.metaKey || e.ctrlKey) return;
@@ -61,6 +62,8 @@ function useShortcuts() {
       else if (k === "h") s.set({ chrome: !s.chrome, panel: null });
       else if (k === "v") s.set({ wallMode: WALL_CYCLE[(WALL_CYCLE.indexOf(s.wallMode) + 1) % 3] });
       else if (k === "m") s.set({ showDims: !s.showDims });
+      else if (k === "r") s.set({ measureMode: !s.measureMode, selection: null });
+      else if (k === "i") s.set({ panel: s.panel === "dims" ? null : "dims", chrome: true });
       else if (k === "f") s.set({ showFurniture: !s.showFurniture });
       else if (k === "l") s.set({ showLabels: !s.showLabels });
       else if (k === "n") s.set({ showAnnotations: !s.showAnnotations });
@@ -161,9 +164,13 @@ function TopRight() {
   const { entry, home } = useActiveHome();
   const search = usePanel("search");
   const map = usePanel("map");
+  const dims = usePanel("dims");
   const hasLocation = !!home?.location;
   return (
     <div className="topright">
+      <button data-panel="dims" className={`text-btn ${dims.open ? "on" : ""}`} onClick={dims.toggle} aria-expanded={dims.open} aria-label="Mål" title="Måloversikt og møbler (I)">
+        <Icon.table /><span>Mål</span>
+      </button>
       {hasLocation && (
         <button data-panel="map" className={`text-btn ${map.open ? "on" : ""}`} onClick={map.toggle} aria-expanded={map.open} aria-label="Kart" title="Nabolagskart (K)">
           <Icon.map /><span>Kart</span>
@@ -237,6 +244,7 @@ export function App() {
         </button>
       )}
       {panel === "map" && home?.location && <MapPanel key={entry?.id} onClose={() => set({ panel: null })} />}
+      {panel === "dims" && <DimensionsPanel onClose={() => set({ panel: null })} />}
     </div>
   );
 }

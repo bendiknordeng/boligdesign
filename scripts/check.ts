@@ -50,6 +50,7 @@ const checkMat = (where: string, m: MaterialRef | undefined) => {
   if (!knownMat(m)) err(where, `ukjent materiale "${m}"`);
   if (m && typeof m === "object") {
     if (m.base && !knownMat(m.base)) err(where, `ukjent base-materiale "${m.base}"`);
+    if (m.video && !assetExists(m.video)) err(where, `fant ikke videofil "${m.video}"`);
     if (m.image && !assetExists(m.image)) err(where, `fant ikke bildefil "${m.image}"`);
   }
 };

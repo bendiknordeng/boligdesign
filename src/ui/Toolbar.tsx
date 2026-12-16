@@ -19,12 +19,18 @@ function Tool({ on, title, onClick, children }: { on?: boolean; title: string; o
 
 /** Høyre kant: visningsvalg som ikoner. */
 export function Toolbar() {
-  const s = useApp(useShallow(({ view, levelId, wallMode, showFurniture, showDims, showLabels, showAnnotations, lightsOn, quality, set }) =>
-    ({ view, levelId, wallMode, showFurniture, showDims, showLabels, showAnnotations, lightsOn, quality, set })));
+  const s = useApp(useShallow(({ view, levelId, wallMode, showFurniture, showDims, showLabels, showAnnotations, lightsOn, quality, measureMode, set }) =>
+    ({ view, levelId, wallMode, showFurniture, showDims, showLabels, showAnnotations, lightsOn, quality, measureMode, set })));
   const { open, toggle } = usePanel("tools");
   const floor = s.view !== "pov" && s.levelId !== "all";
   const lightsNext = { auto: "on", on: "off", off: "auto" } as const;
   const lightsLabel = { auto: "Lamper: automatisk", on: "Lamper: på", off: "Lamper: av" };
+  const qualityNext = { high: "ultra", ultra: "fast", fast: "high" } as const;
+  const qualityLabel = {
+    high: "Kvalitet: høy (auto-HQ i ro)",
+    ultra: "Kvalitet: Foto / HQ (full AO + 4K skygger)",
+    fast: "Kvalitet: rask (uten AO)",
+  };
   return (
     <div data-panel="tools">
       <button className="panel-trigger tools-trigger" aria-expanded={open} onClick={toggle} aria-label="Visningsvalg">
@@ -47,6 +53,9 @@ export function Toolbar() {
           {floor && <Tool on={s.showDims} title="Mål og arealer (M)" onClick={() => s.set({ showDims: !s.showDims })}>
             <Icon.dims />
           </Tool>}
+          <Tool on={s.measureMode} title="Målebånd – mål avstand mellom to punkt (R)" onClick={() => s.set({ measureMode: !s.measureMode, selection: null })}>
+            <Icon.ruler />
+          </Tool>
           {floor && <Tool on={s.showLabels} title="Romnavn (L)" onClick={() => s.set({ showLabels: !s.showLabels })}>
             <Icon.labels />
           </Tool>}
@@ -60,8 +69,11 @@ export function Toolbar() {
           </Tool>
         </div>
         <div className="tool-group">
-          <Tool on={s.quality === "high"} title="Høy kvalitet (skygger, AO)" onClick={() => s.set({ quality: s.quality === "high" ? "fast" : "high" })}>
-            <Icon.quality />
+          <Tool on={s.quality !== "fast"} title={qualityLabel[s.quality]} onClick={() => s.set({ quality: qualityNext[s.quality] })}>
+            <span className={`quality-state ${s.quality}`}>
+              <Icon.quality />
+              {s.quality === "ultra" && <span className="hq-badge">HQ</span>}
+            </span>
           </Tool>
           <Tool title="Kopier bilde + kontekst til chat (P · Shift+P for kun bilde)" onClick={saveScreenshot}>
             <Icon.camera />

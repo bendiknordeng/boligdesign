@@ -14,6 +14,7 @@ export const targetKey = (t: TargetRef) => `${t.kind}:${t.level ?? ""}:${t.id}`;
 const SHADOW_ONLY = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false });
 
 export function select(e: ThreeEvent<MouseEvent>, target: TargetRef) {
+  if (useApp.getState().measureMode) return;
   e.stopPropagation();
   if (wasDrag()) return;
   const p = e.point;
@@ -22,7 +23,6 @@ export function select(e: ThreeEvent<MouseEvent>, target: TargetRef) {
 
 function Pieces({ pieces, shadowOnly = false }: { pieces: ArchPiece[]; shadowOnly?: boolean }) {
   useEffect(() => () => pieces.forEach((p) => p.geometry.dispose()), [pieces]);
-  const view = useApp((s) => s.view);
   return (
     <>
       {pieces.map((p) => {
@@ -39,7 +39,7 @@ function Pieces({ pieces, shadowOnly = false }: { pieces: ArchPiece[]; shadowOnl
             castShadow={false}
             receiveShadow={p.role !== "glass"}
             userData={{ target: p.target, role: p.role }}
-            onClick={view === "pov" ? undefined : (e) => select(e, p.target)}
+            onClick={(e) => select(e, p.target)}
             renderOrder={p.role === "glass" ? 2 : 0}
           />
         );

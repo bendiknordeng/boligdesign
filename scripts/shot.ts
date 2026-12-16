@@ -87,6 +87,7 @@ function buildJobs(argv: string[]): ShotJob[] {
     const wait = Number(args.wait ?? 250);
     for (const k of ["out", "size", "wait"]) delete args[k];
     if (!("chrome" in args) && args.view !== "gallery") args.chrome = "1";
+    if (!("q" in args)) args.q = "ultra";
     return { params: args, out, width, height, wait, before };
   });
 }

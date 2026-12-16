@@ -632,19 +632,29 @@ export function PovCamera({ home, homeKey, level, props }: { home: Home; homeKey
     const el = surface;
     const s = state.current;
     let lookDrag = false;
+    let capturedId: number | null = null;
     const down = (e: PointerEvent) => {
       s.drag = true;
+      capturedId = null;
       const move = useApp.getState().moveView === "pov";
       lookDrag = e.button === 0 && move === e.shiftKey;
       s.walkTo = null;
       s.lx = e.clientX;
       s.ly = e.clientY;
-      if (e.target === gl.domElement) el.setPointerCapture(e.pointerId);
     };
     const move = (e: PointerEvent) => {
       if (!s.drag) return;
       const dx = e.clientX - s.lx;
       const dy = e.clientY - s.ly;
+      if (capturedId === null && Math.hypot(dx, dy) < 4) return;
+      if (capturedId === null) {
+        capturedId = e.pointerId;
+        try {
+          el.setPointerCapture(e.pointerId);
+        } catch {
+          /* ignore */
+        }
+      }
       s.lx = e.clientX;
       s.ly = e.clientY;
       if (lookDrag) {
@@ -655,6 +665,7 @@ export function PovCamera({ home, homeKey, level, props }: { home: Home; homeKey
     };
     const up = () => {
       s.drag = false;
+      capturedId = null;
     };
     const kd = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || (e.target as HTMLElement)?.closest?.("input, textarea, select, dialog")) return;

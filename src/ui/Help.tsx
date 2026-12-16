@@ -14,6 +14,7 @@ const KEYS: [string, string][] = [
   ["Piltaster", "Vipp og snu kameraet (plan: panorer)"],
   ["V", "Vegger: hele → kuttet → ingen"],
   ["M · F · L · N", "Mål · Møbler · Romnavn · Notater"],
+  ["I · R", "Måloversikt (alle rom og møbler) · Målebånd (klikk to punkt)"],
   ["Mellomrom", "Spill av solens gang"],
   ["[ / ]", "Tid −/+ 15 min"],
   ["P", "Lagre bilde + kopier kontekst til chat (Shift+P: kun bilde)"],

@@ -6,6 +6,7 @@ import * as THREE from "three";
 import type { Home, Item, Level } from "../model/types";
 import { buildProp, type PropDef } from "../props/engine";
 import { getMaterial } from "../materials/resolve";
+import { VideoSurface } from "./VideoSurface";
 import { useApp } from "../state/store";
 import { useData } from "../state/data";
 import { placeItem } from "../model/placement";
@@ -269,15 +270,15 @@ function MirrorSurface({ geometry }: { geometry: THREE.BufferGeometry }) {
   return <primitive object={mirror} />;
 }
 
-const PropInstance = memo(function PropInstance({ r, levelId, pickable }: { r: ResolvedItem; levelId: string; pickable: boolean }) {
-  if (r.item.prop === "model") return <ModelInstance r={r} levelId={levelId} pickable={pickable} />;
+const PropInstance = memo(function PropInstance({ r, levelId, pov }: { r: ResolvedItem; levelId: string; pov: boolean }) {
+  if (r.item.prop === "model") return <ModelInstance r={r} levelId={levelId} pickable />;
   const gen = useData((s) => s.propGeneration);
   const built = useMemo(() => (r.def ? buildProp(r.def, r.item.params, gen) : null), [r.def, r.item.params, gen]);
   const target = { kind: "item" as const, level: levelId, id: r.item.id };
   if (!built) {
     // Ukjent prop: rød markør
     return (
-      <mesh position={r.position} name={targetKey(target)} onClick={pickable ? (e) => select(e, target) : undefined}>
+      <mesh position={r.position} name={targetKey(target)} onClick={(e) => select(e, target)}>
         <boxGeometry args={[0.4, 0.4, 0.4]} />
         <meshStandardMaterial color="#e5484d" wireframe />
       </mesh>
@@ -290,10 +291,13 @@ const PropInstance = memo(function PropInstance({ r, levelId, pickable }: { r: R
       scale={r.scale}
       name={targetKey(target)}
       userData={{ target }}
-      onClick={pickable ? (e) => select(e, target) : undefined}
+      onClick={(e) => select(e, target)}
     >
       {built.meshes.map((m, i) => {
-        if (!pickable && m.material === "mirror" && r.item.params?.reflect) {
+        if (pov && typeof m.material === "object" && m.material.video) {
+          return <VideoSurface key={m.material.video + i} geometry={m.geometry} src={m.material.video} poster={getMaterial(m.material)} />;
+        }
+        if (pov && m.material === "mirror" && r.item.params?.reflect) {
           return <MirrorSurface key={i} geometry={m.geometry} />;
         }
         return <mesh key={i} geometry={m.geometry} material={getMaterial(m.material)} castShadow={m.castShadow} receiveShadow />;
@@ -318,7 +322,7 @@ const LevelLights = memo(function LevelLights({ home, lights }: { home: Home; li
 
 export const LevelItems = memo(function LevelItems({ home, level, props }: { home: Home; level: Level; props: Map<string, PropDef> }) {
   const gen = useData((s) => s.propGeneration);
-  const pickable = useApp((s) => s.view !== "pov");
+  const pov = useApp((s) => s.view === "pov");
   const resolved = useMemo(
     () => (level.items ?? []).map((it) => resolveItem(home, level, it, props.get(it.prop), gen)),
     [home, level, props, gen],
@@ -353,7 +357,7 @@ export const LevelItems = memo(function LevelItems({ home, level, props }: { hom
   return (
     <>
       {resolved.map((r) => (
-        <PropInstance key={r.item.id} r={r} levelId={level.id} pickable={pickable} />
+        <PropInstance key={r.item.id} r={r} levelId={level.id} pov={pov} />
       ))}
       <LevelLights home={home} lights={lights} />
     </>
