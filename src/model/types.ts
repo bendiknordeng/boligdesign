@@ -197,6 +197,10 @@ export interface ElevatorTower {
 export interface Home {
   /** Oppgitt internt bruksareal (BRA-i), inkludert innvendige vegger. */
   braI?: number;
+  /** Oppgitt eksternt bruksareal (BRA-e), f.eks. ekstern bod. */
+  braE?: number;
+  /** Oppgitt terrasse- og balkongareal (TBA). */
+  tba?: number;
   location?: { lat: number; lon: number; label?: string };
   /** Leilighet i bygård/blokk – se Building. */
   building?: Building;

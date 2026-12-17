@@ -4,7 +4,8 @@ import { Label } from "./Labels";
 import { useThree } from "@react-three/fiber";
 import * as THREE from "three";
 import type { Home, Level, Vec2, Vec3 } from "../model/types";
-import { bounds, interiorPoint, polygonArea, roomArea } from "../model/geometry";
+import { bounds, interiorPoint, polygonArea } from "../model/geometry";
+import { roomClearMetrics } from "../model/areas";
 import { useApp } from "../state/store";
 import { useData } from "../state/data";
 import type { PropDef } from "../props/engine";
@@ -17,7 +18,7 @@ import { fmtCm, fmtDimsCm, itemClearances, itemDimensions } from "./dimensions";
 
 const fmt = (m: number) => m.toFixed(2).replace(".", ",");
 
-export function RoomLabels({ level, showDims }: { level: Level; showDims: boolean }) {
+export function RoomLabels({ home, level, showDims }: { home: Home; level: Level; showDims: boolean }) {
   const view = useApp((s) => s.view);
   const set = useApp((s) => s.set);
   return (
@@ -26,9 +27,9 @@ export function RoomLabels({ level, showDims }: { level: Level; showDims: boolea
         .filter((r) => !r.hideLabel)
         .map((r) => {
           const p = interiorPoint(r.polygon);
-          const area = roomArea(r);
-          const b = bounds(r.polygon);
-          const rectangular = Math.abs(b.w * b.h - Math.abs(polygonArea(r.polygon))) < 0.05 && b.w >= 2.8;
+          const m = roomClearMetrics(home, level, r);
+          const area = r.reportedArea ?? m.netArea;
+          const rectangular = Math.abs(m.clearWidth * m.clearLength - m.netArea) < 0.08 && m.clearWidth >= 2.2;
           return (
             <Label key={r.id} position={[p[0], level.elevation + 0.05, -p[1]]} priority={10}>
               <button
@@ -38,7 +39,7 @@ export function RoomLabels({ level, showDims }: { level: Level; showDims: boolea
                 <span className="room-name">{r.name}</span>
                 {showDims && (
                   <span className="room-area">
-                    {area.toFixed(r.reportedArea === undefined ? 1 : 2).replace(".", ",")} m²<span className="room-sides">{rectangular && view === "plan" ? ` · ${b.w.toFixed(1).replace(".", ",")}×${b.h.toFixed(1).replace(".", ",")}` : ""}</span>
+                    {area.toFixed(r.reportedArea === undefined ? 1 : 2).replace(".", ",")} m²<span className="room-sides">{rectangular && view === "plan" ? ` · ${m.clearWidth.toFixed(1).replace(".", ",")}×${m.clearLength.toFixed(1).replace(".", ",")}` : ""}</span>
                   </span>
                 )}
               </button>

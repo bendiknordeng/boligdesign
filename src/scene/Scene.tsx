@@ -234,7 +234,7 @@ function HomeScene({ homeId, settled, isSwitch }: { homeId: string; settled: boo
           </group>
         );
       })}
-      {!pov && !all && activeLevel && showLabels && <RoomLabels level={activeLevel} showDims={showDims} />}
+      {!pov && !all && activeLevel && showLabels && <RoomLabels home={home} level={activeLevel} showDims={showDims} />}
       {!pov && !all && activeLevel && showLabels && Math.abs(activeLevel.elevation) < 0.05 && <AccessLabels home={home} />}
       {view === "plan" && !all && activeLevel && showDims && <PlanDimensions home={home} level={activeLevel} />}
       {showAnnotations && <AnnotationPins home={home} />}

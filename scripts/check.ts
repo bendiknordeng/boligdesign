@@ -12,6 +12,7 @@ import type { Part, PropDef } from "../src/props/engine";
 import { MATERIALS } from "../src/materials/library";
 import { PAINTS } from "../src/materials/paints";
 import { deg, pointInPolygon, polygonArea, len2 } from "../src/model/geometry";
+import { homeAreaSummary } from "../src/model/areas";
 import { placeItem } from "../src/model/placement";
 import { levelHeight, openingDefaults, resolveDefaults, wallFrame, wallThickness } from "../src/scene/architecture";
 
@@ -148,32 +149,6 @@ function clipConvex(subject: Vec2[], clip: Vec2[]): Vec2[] {
     out = next;
   }
   return out;
-}
-
-/** Netto gulvareal (innvendige rom minus veggflater som stikker inn i rommene). */
-function netIndoorArea(home: HomeVersion["home"], level: Level): number {
-  const indoorRooms = level.rooms.filter((r) => !r.outdoor);
-  const gross = indoorRooms.reduce((a, r) => a + Math.abs(polygonArea(r.polygon)), 0);
-  let wallOverlap = 0;
-  for (const w of level.walls ?? []) {
-    const f = wallFrame(w, 0);
-    if (f.L < 0.01) continue;
-    const t = wallThickness(w, home, level);
-    const stepsL = Math.max(4, Math.ceil(f.L / 0.25));
-    const offsets = [-0.375, -0.125, 0.125, 0.375];
-    let hits = 0;
-    for (let i = 0; i < stepsL; i++) {
-      const s = ((i + 0.5) / stepsL) * f.L;
-      const bx = w.from[0] + f.dir[0] * s;
-      const by = w.from[1] + f.dir[1] * s;
-      for (const k of offsets) {
-        const pt: Vec2 = [bx + f.left[0] * (k * t), by + f.left[1] * (k * t)];
-        if (indoorRooms.some((r) => pointInPolygon(pt, r.polygon))) hits++;
-      }
-    }
-    wallOverlap += (hits / (stepsL * offsets.length)) * f.L * t;
-  }
-  return Math.max(0, gross - wallOverlap);
 }
 
 interface PartPoly {
@@ -436,11 +411,11 @@ for (const homeId of fs.readdirSync(homesDir).filter((d) => fs.statSync(path.joi
     const levelIds = new Set(v.home.levels.map((l) => l.id));
     for (const l of v.home.levels) checkLevel(v.home, l, homeProps);
     for (const vp of v.home.viewpoints ?? []) if (!levelIds.has(vp.level)) err(`${vid}/viewpoint ${vp.id}`, `ukjent etasje "${vp.level}"`);
-    const indoor = v.home.levels.flatMap((l) => l.rooms.filter((r) => !r.outdoor)).reduce((a, r) => a + Math.abs(polygonArea(r.polygon)), 0);
-    const net = v.home.levels.reduce((a, l) => a + netIndoorArea(v.home, l), 0);
+    const areas = homeAreaSummary(v.home);
     const items = v.home.levels.reduce((a, l) => a + (l.items?.length ?? 0), 0);
     const ok = errors + warnings === before;
-    console.log(`  ${ok ? "✓" : "•"} ${vid} – ${v.name} (${indoor.toFixed(1)} m² inne / ${net.toFixed(1)} m² netto gulv, ${items} objekter)`);
+    const braPart = areas.reportedBraI !== undefined ? `${areas.reportedBraI} m² BRA-i (modell ${areas.computedBraI.toFixed(1)} m²)` : `${areas.computedBraI.toFixed(1)} m² BRA-i`;
+    console.log(`  ${ok ? "✓" : "•"} ${vid} – ${v.name} (${braPart} / ${areas.netIndoorArea.toFixed(1)} m² netto gulv, ${items} objekter)`);
   }
   const af = path.join(homesDir, homeId, "annotations.json");
   if (fs.existsSync(af)) {

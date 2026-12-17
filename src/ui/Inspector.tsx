@@ -4,7 +4,8 @@ import { useApp } from "../state/store";
 import { useData } from "../state/data";
 import { useActiveHome, useProps } from "../scene/useHome";
 import type { Home, Level, MaterialRef, TargetRef, WallFinish } from "../model/types";
-import { bounds, interiorPoint, polygonArea, roomArea, len2, pointInPolygon, toWorld } from "../model/geometry";
+import { interiorPoint, len2, pointInPolygon, toWorld } from "../model/geometry";
+import { roomClearMetrics } from "../model/areas";
 import { swatch } from "../materials/resolve";
 import { placeItem } from "../model/placement";
 import { levelHeight, openingDefaults, resolveDefaults, wallSides, wallThickness } from "../scene/architecture";
@@ -75,10 +76,12 @@ function Details({ home, level, t }: { home: Home; level: Level | undefined; t: 
   if (t.kind === "room" && level) {
     const r = level.rooms.find((x) => x.id === t.id);
     if (!r) return null;
+    const m = roomClearMetrics(home, level, r);
     return (
       <>
         {r.reportedArea !== undefined && <Row k="Oppgitt i tegning">{fmt(r.reportedArea)} m²</Row>}
-        <Row k="Gulv i modell">{fmt(Math.abs(polygonArea(r.polygon)))} m²</Row>
+        <Row k="Netto gulv">{fmt(m.netArea)} m²</Row>
+        <Row k="Innvendig B × L">{`${fmtCm(m.clearWidth)} × ${fmtCm(m.clearLength)}`}</Row>
         <Row k="Takhøyde">{r.outdoor ? "ute" : `${fmt(r.ceilingHeight ?? levelHeight(home, level))} m`}</Row>
         <Row k="Gulv">
           <Mat m={r.floor ?? (r.outdoor ? D.outdoorFloorMaterial : D.floorMaterial)} />
@@ -324,8 +327,9 @@ function summaryFor(home: Home, level: Level | undefined, t: TargetRef, itemDims
   if (t.kind === "room") {
     const r = level.rooms.find((x) => x.id === t.id);
     if (!r) return null;
-    const b = bounds(r.polygon);
-    return `${fmtCm(b.w)} × ${fmtCm(b.h)} · ${fmt(roomArea(r))} m²${r.outdoor ? " · ute" : ""}`;
+    const m = roomClearMetrics(home, level, r);
+    const area = r.reportedArea ?? m.netArea;
+    return `${fmtCm(m.clearWidth)} × ${fmtCm(m.clearLength)} · ${fmt(area)} m²${r.outdoor ? " · ute" : ""}`;
   }
   if (t.kind === "wall") {
     const w = level.walls?.find((x) => x.id === t.id);

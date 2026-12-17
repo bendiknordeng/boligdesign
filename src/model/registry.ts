@@ -52,9 +52,12 @@ export function registerHomes() {
       entry.versions.push({ id: versionId, version: merged });
     }
   }
-  const list = [...homes.values()]
+  const all = [...homes.values()]
     .filter((h) => h.versions.length > 0)
     .sort((a, b) => (a.id.startsWith("_") ? 1 : 0) - (b.id.startsWith("_") ? 1 : 0) || naturalCompare(a.id, b.id));
+  const requested = typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("home") : null;
+  const real = all.filter((h) => !h.id.startsWith("_") || h.id === requested);
+  const list = real.length > 0 ? real : all;
   for (const h of list) h.versions.sort((a, b) => naturalCompare(a.id, b.id));
   useData.setState((s) => ({ homes: list, dataGeneration: s.dataGeneration + 1 }));
 }

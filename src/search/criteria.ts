@@ -2,7 +2,7 @@
  * Nøkkelkriterier for boligsøk, utledet fra 3D-modellen.
  */
 import type { Home, Room, RoomKind } from "../model/types";
-import { polygonArea } from "../model/geometry";
+import { homeAreaSummary } from "../model/areas";
 import { nearestOsloDistricts, type District } from "./locations";
 
 const PATTERNS: [RoomKind, RegExp][] = [
@@ -80,8 +80,9 @@ export function deriveCriteria(home: Home, tolerance = 0.15): Criteria {
   const rooms = home.levels.flatMap((l) => l.rooms);
   const items = home.levels.flatMap((l) => l.items ?? []);
   const indoor = rooms.filter((r) => !r.outdoor);
-  const area = home.braI ?? indoor.reduce((a, r) => a + Math.abs(polygonArea(r.polygon)), 0);
-  const outdoorArea = rooms.filter((r) => r.outdoor).reduce((a, r) => a + Math.abs(polygonArea(r.polygon)), 0);
+  const areas = homeAreaSummary(home);
+  const area = home.braI ?? areas.computedBraI;
+  const outdoorArea = home.tba ?? areas.outdoorArea;
   const count = (k: RoomKind) => indoor.filter((r) => roomKind(r) === k).length;
 
   const bedrooms = count("bedroom");
