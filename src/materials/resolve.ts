@@ -143,7 +143,31 @@ export const isTransparent = (ref: MaterialRef | undefined) => {
   return s.opacity !== undefined && s.opacity < 1;
 };
 
-/** Frigjør alle teksturer og materialer ved boligbytte så VRAM ikke vokser over tid. */
+/** Frigjør bildematerialer/-teksturer som tilhører andre boliger, men behold delte prosedyriske materialer. */
+export function pruneHomeMaterials(keepHomeId: string | undefined) {
+  const keepPrefix = keepHomeId ? `/homes/${keepHomeId}/` : "";
+  const isForeignImage = (key: string) => key.includes("/homes/") && (!keepPrefix || !key.includes(keepPrefix));
+  for (const [key, tex] of imgCache) {
+    if (isForeignImage(key)) {
+      tex.dispose();
+      imgCache.delete(key);
+    }
+  }
+  for (const [key, mat] of matCache) {
+    if (isForeignImage(key)) {
+      mat.dispose();
+      matCache.delete(key);
+    }
+  }
+  for (const [key, mat] of outdoorMatCache) {
+    if (isForeignImage(key)) {
+      mat.dispose();
+      outdoorMatCache.delete(key);
+    }
+  }
+}
+
+/** Frigjør alle teksturer og materialer (f.eks. full reset). */
 export function clearMaterialCache() {
   for (const tex of imgCache.values()) tex.dispose();
   imgCache.clear();

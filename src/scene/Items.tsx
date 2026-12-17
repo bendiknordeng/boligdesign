@@ -1,4 +1,4 @@
-import { Component, memo, Suspense, useEffect, useMemo, type ReactNode } from "react";
+import { Component, memo, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useThree } from "@react-three/fiber";
 import { Reflector } from "three/examples/jsm/objects/Reflector.js";
 import { useGLTF } from "@react-three/drei";
@@ -320,14 +320,74 @@ const LevelLights = memo(function LevelLights({ home, lights }: { home: Home; li
   );
 });
 
-export const LevelItems = memo(function LevelItems({ home, level, props }: { home: Home; level: Level; props: Map<string, PropDef> }) {
+const FRAME_BUDGET_MS = 12;
+const MIN_BATCH = 8;
+
+export const LevelItems = memo(function LevelItems({
+  home,
+  level,
+  props,
+  onProgress,
+}: {
+  home: Home;
+  level: Level;
+  props: Map<string, PropDef>;
+  onProgress?: (loaded: number, total: number) => void;
+}) {
   const gen = useData((s) => s.propGeneration);
   const pov = useApp((s) => s.view === "pov");
-  const resolved = useMemo(
-    () => (level.items ?? []).map((it) => resolveItem(home, level, it, props.get(it.prop), gen)),
-    [home, level, props, gen],
-  );
+  const items = level.items ?? [];
+  const [resolved, setResolved] = useState<ResolvedItem[]>([]);
+  const [done, setDone] = useState(false);
+  const onProgressRef = useRef(onProgress);
+  onProgressRef.current = onProgress;
+
+  // Tidsdelt forhåndsbygging av props i 12 ms-bolker (uten mellomliggende WebGL-re-renders)
+  // så UI-tråden holder seg responsiv og alt monteres samlet når geometrien ligger i cache.
+  useEffect(() => {
+    if (items.length === 0) {
+      setResolved([]);
+      setDone(true);
+      onProgressRef.current?.(0, 0);
+      return;
+    }
+    let cancelled = false;
+    let raf = 0;
+    const acc: ResolvedItem[] = [];
+    setDone(false);
+
+    const step = () => {
+      if (cancelled) return;
+      const t0 = performance.now();
+      let count = 0;
+      while (acc.length < items.length) {
+        const it = items[acc.length];
+        const def = props.get(it.prop);
+        const r = resolveItem(home, level, it, def, gen);
+        if (def && it.prop !== "model") buildProp(def, it.params, gen);
+        acc.push(r);
+        count++;
+        if (count >= MIN_BATCH && performance.now() - t0 >= FRAME_BUDGET_MS) break;
+      }
+      if (cancelled) return;
+      onProgressRef.current?.(acc.length, items.length);
+      if (acc.length >= items.length) {
+        setResolved(acc);
+        setDone(true);
+      } else {
+        raf = requestAnimationFrame(step);
+      }
+    };
+
+    step();
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(raf);
+    };
+  }, [home, level, props, gen, items]);
+
   const lights = useMemo(() => {
+    if (!done) return [];
     const raw: WorldLight[] = [];
     const q = new THREE.Quaternion();
     const yAxis = new THREE.Vector3(0, 1, 0);
@@ -352,14 +412,14 @@ export const LevelItems = memo(function LevelItems({ home, level, props }: { hom
       }
     }
     return clusterLights(raw);
-  }, [resolved, gen]);
+  }, [done, resolved, gen]);
 
   return (
     <>
       {resolved.map((r) => (
         <PropInstance key={r.item.id} r={r} levelId={level.id} pov={pov} />
       ))}
-      <LevelLights home={home} lights={lights} />
+      {lights.length > 0 && <LevelLights home={home} lights={lights} />}
     </>
   );
 });

@@ -9,6 +9,8 @@
     "shot": "tsx scripts/shot.ts",
     "new-version": "tsx scripts/new-version.ts",
     "new-home": "tsx scripts/new-home.ts",
+    "export-home": "tsx scripts/export-home.ts",
+    "import-home": "tsx scripts/import-home.ts",
     "props": "tsx scripts/catalog.ts props",
     "materials": "tsx scripts/catalog.ts materials",
     "site": "tsx scripts/site.ts"

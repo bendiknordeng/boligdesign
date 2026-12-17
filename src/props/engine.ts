@@ -501,11 +501,18 @@ export function stableKey(v: unknown): string {
     .join(",")}}`;
 }
 
+const MAX_PROP_CACHE = 320;
+
 export function buildProp(def: PropDef, params: Record<string, unknown> | undefined, generation = 0): BuiltProp {
   const merged = { ...def.params, ...(params ?? {}) };
   const key = `${generation}|${def.id}|${stableKey(merged)}`;
   const hit = buildCache.get(key);
-  if (hit) return hit;
+  if (hit) {
+    // LRU: flytt til slutten
+    buildCache.delete(key);
+    buildCache.set(key, hit);
+    return hit;
+  }
   let built: BuiltProp;
   try {
     built = buildParts(def.build(merged as never));
@@ -514,6 +521,13 @@ export function buildProp(def: PropDef, params: Record<string, unknown> | undefi
     built = buildParts([box([0.5, 0.5, 0.5], "#ff00ff")]);
   }
   buildCache.set(key, built);
+  while (buildCache.size > MAX_PROP_CACHE) {
+    const oldest = buildCache.keys().next().value;
+    if (oldest === undefined) break;
+    const old = buildCache.get(oldest);
+    if (old) for (const m of old.meshes) m.geometry.dispose();
+    buildCache.delete(oldest);
+  }
   return built;
 }
 

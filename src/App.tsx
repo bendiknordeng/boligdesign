@@ -4,6 +4,8 @@ import { Inspector } from "./ui/Inspector";
 import { Help } from "./ui/Help";
 import { Compass } from "./ui/Compass";
 import { cycleHome, ProjectMenu, switchHome } from "./ui/ProjectMenu";
+import { BoligDropOverlay, HomeImportDialog, useImportedHomeSwitch } from "./ui/homeShare";
+import { HomeLoader } from "./ui/HomeLoader";
 import { switchView, ViewSwitch } from "./ui/ViewSwitch";
 import { BuildingNav } from "./ui/BuildingNav";
 import { Toolbar } from "./ui/Toolbar";
@@ -17,6 +19,7 @@ import { resetCamera, useApp, usePanel, type WallMode } from "./state/store";
 import { useActiveHome } from "./scene/useHome";
 import { useAnnotationSync } from "./ui/annotations";
 import { useData } from "./state/data";
+import { useSceneLoad } from "./state/sceneLoad";
 import { useSceneError } from "./scene/SceneErrorBoundary";
 
 const WALL_CYCLE: WallMode[] = ["full", "cut", "none"];
@@ -52,7 +55,10 @@ function useShortcuts() {
       else if (k === "3") switchView("pov");
       else if (k === ",") cycleHome(-1);
       else if (k === ".") cycleHome(1);
-      else if (k === "b") s.set({ panel: s.panel === "project" ? null : "project", chrome: true });
+      else if (k === "b") {
+        e.preventDefault();
+        s.set({ panel: s.panel === "project" ? null : "project", chrome: true });
+      }
       else if (k === "k") {
         const homes = useData.getState().homes;
         const entry = homes.find((h) => h.id === s.homeId) ?? homes[0];
@@ -115,7 +121,8 @@ function CameraTools() {
 
 function Toast() {
   const { text, n } = useToast();
-  if (!text) return null;
+  const loading = useSceneLoad((s) => Boolean(s.loading?.isSwitch));
+  if (!text || loading) return null;
   return (
     <div key={n} className="toast">
       {text}
@@ -199,6 +206,7 @@ export function App() {
   const homes = useData((s) => s.homes);
   const { entry, version, home } = useActiveHome();
   useAnnotationSync(entry?.id);
+  useImportedHomeSwitch();
 
   useEffect(() => {
     const s = useApp.getState();
@@ -220,8 +228,11 @@ export function App() {
     <div className={`app view-${view} ${chrome ? "" : "no-chrome"}`}>
       <Scene />
       <ErrorBanner />
+      <HomeLoader />
       <Toast />
       <ScreenshotPreview />
+      <HomeImportDialog />
+      <BoligDropOverlay />
       {chrome && !gallery && (
         <>
           <div className="home-nav">

@@ -28,6 +28,8 @@ Så, i Claude Code / Codex / Gemini i denne mappa: *«Lag en ny bolig: 3-roms le
 | `pnpm props [id]` · `pnpm materials [søk]` | Katalog over props og materialer |
 | `pnpm new-home <id> "Navn"` | Ny bolig |
 | `pnpm new-version <bolig> <fra> <til> "Navn"` | Ny versjon |
+| `pnpm export-home <bolig> [utfil.bolig]` | Pakk bolig med versjoner, egne props, nabolag og assets til delbar `.bolig`-fil |
+| `pnpm import-home <fil.bolig> [ny-id] [--force]` | Importer delt `.bolig`-fil inn i `homes/` (kan også dras rett inn i appen) |
 
 Se `AGENTS.md` for datamodell og arbeidsflyt.
 

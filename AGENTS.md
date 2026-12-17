@@ -37,6 +37,7 @@ Dev-server: `pnpm dev` (http://localhost:5199). `pnpm shot` bruker den hvis den 
 - **Alternativer eller større grep** («prøv kjøkkenet mot vest», «ny versjon med …») → `pnpm new-version <id> <fra> <til> "Navn"`,
   rediger så den nye fila og oppdater `notes` med hva som er annerledes.
 - **Ny bolig** → `pnpm new-home <id> "Navn"`. Id-er: små bokstaver, tall, bindestrek.
+- **Dele / importere bolig** → `pnpm export-home <id> [utfil.bolig]` (pakker versjoner, egne props, delte moduler, `site.ts` og `assets/` uten annotasjoner) og `pnpm import-home <fil.bolig> [ny-id] [--force]` (også tilgjengelig i boligmenyen og via dra-og-slipp i appen).
 - Brukeren kan bytte bolig og versjon i menyen. Ikke slett versjoner uten at brukeren ber om det.
 
 ## Datamodell (src/model/types.ts er fasiten)

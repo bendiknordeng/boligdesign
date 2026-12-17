@@ -1,12 +1,12 @@
-import { Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { EffectComposer, N8AO, SMAA } from "@react-three/postprocessing";
 import { SMAAPreset } from "postprocessing";
 import * as THREE from "three";
 import { useApp } from "../state/store";
+import { useSceneLoad } from "../state/sceneLoad";
 import { useActiveHome, useActiveLevel, useProps } from "./useHome";
-import { clearPropCache } from "../props/engine";
-import { clearMaterialCache } from "../materials/resolve";
+import { pruneHomeMaterials } from "../materials/resolve";
 import { SunLighting } from "./Sun";
 import { LevelArchitecture, ShadowShell } from "./ArchView";
 import { LevelItems } from "./Items";
@@ -30,10 +30,16 @@ declare global {
   }
 }
 
-/** Signaliserer til skjermbilde-skriptet at scenen har rendret. */
+/** Signaliserer til skjermbilde-skriptet at scenen har rendret ferdig (inkl. progressiv lasting). */
 function ReadySignal() {
   const frames = useRef(0);
+  const loading = useSceneLoad((s) => s.loading !== null);
   useFrame((st) => {
+    if (loading) {
+      frames.current = 0;
+      st.invalidate();
+      return;
+    }
     frames.current++;
     window.__boligdesignFrames = frames.current;
     if (frames.current < 20) st.invalidate();
@@ -68,8 +74,10 @@ function CenterProbe() {
   return null;
 }
 
-function HomeScene({ settled }: { settled: boolean }) {
-  const { entry, version, home } = useActiveHome();
+type LoadStage = "arch" | "items" | "site" | "ready";
+
+function HomeScene({ homeId, settled, isSwitch }: { homeId: string; settled: boolean; isSwitch: boolean }) {
+  const { entry, version, home } = useActiveHome(homeId);
   const { level: active, all, levels } = useActiveLevel(home);
   const view = useApp((s) => s.view);
   const wallMode = useApp((s) => s.wallMode);
@@ -79,12 +87,118 @@ function HomeScene({ settled }: { settled: boolean }) {
   const showAnnotations = useApp((s) => s.showAnnotations);
   const quality = useApp((s) => s.quality);
   const props = useProps(entry?.id);
+  const { invalidate } = useThree();
 
-  if (!home || !entry || !version) return null;
+  const [stage, setStage] = useState<LoadStage>("arch");
+  const levelProgressRef = useRef(new Map<string, { loaded: number; total: number }>());
 
   const pov = view === "pov";
   const activeLevel = active ?? levels[levels.length - 1];
-  const visible = pov || all ? levels : levels.filter((l) => l.elevation <= (activeLevel?.elevation ?? 0) + 1e-6);
+  const visible = useMemo(
+    () => (pov || all ? levels : levels.filter((l) => l.elevation <= (activeLevel?.elevation ?? 0) + 1e-6)),
+    [pov, all, levels, activeLevel],
+  );
+  const totalVisibleItems = useMemo(
+    () => (showFurniture ? visible.reduce((sum, l) => sum + (l.items?.length ?? 0), 0) : 0),
+    [showFurniture, visible],
+  );
+
+  // Trinnvis montering: arkitektur → møbler (tidsdelt) → nabolag → ferdig
+  useEffect(() => {
+    if (!entry) return;
+    if (stage === "arch") {
+      useSceneLoad.getState().setLoading({
+        homeId: entry.id,
+        name: entry.meta.name,
+        stage: "Arkitektur",
+        progress: 0.22,
+        switching: false,
+        isSwitch,
+      });
+      const id = requestAnimationFrame(() => {
+        setStage(totalVisibleItems > 0 ? "items" : "site");
+        invalidate();
+      });
+      return () => cancelAnimationFrame(id);
+    }
+    if (stage === "items") {
+      if (totalVisibleItems === 0) {
+        setStage("site");
+        return;
+      }
+      useSceneLoad.getState().setLoading({
+        homeId: entry.id,
+        name: entry.meta.name,
+        stage: "Møbler",
+        progress: 0.3,
+        switching: false,
+        isSwitch,
+      });
+      return;
+    }
+    if (stage === "site") {
+      useSceneLoad.getState().setLoading({
+        homeId: entry.id,
+        name: entry.meta.name,
+        stage: "Nabolag",
+        progress: 0.92,
+        switching: false,
+        isSwitch,
+      });
+      const id = requestAnimationFrame(() => {
+        setStage("ready");
+        invalidate();
+      });
+      return () => cancelAnimationFrame(id);
+    }
+    useSceneLoad.getState().setLoading(null);
+    invalidate();
+  }, [stage, entry, totalVisibleItems, invalidate, isSwitch]);
+
+  const onLevelProgress = useCallback(
+    (levelId: string, loaded: number, total: number) => {
+      if (!entry) return;
+      levelProgressRef.current.set(levelId, { loaded, total });
+      let sumLoaded = 0;
+      let sumTotal = 0;
+      let allDone = true;
+      for (const l of visible) {
+        const expected = l.items?.length ?? 0;
+        if (expected === 0) continue;
+        const rec = levelProgressRef.current.get(l.id);
+        sumTotal += expected;
+        if (rec) {
+          sumLoaded += Math.min(rec.loaded, expected);
+          if (rec.loaded < expected) allDone = false;
+        } else {
+          allDone = false;
+        }
+      }
+      if (stage === "items") {
+        const ratio = sumTotal > 0 ? sumLoaded / sumTotal : 1;
+        useSceneLoad.getState().setLoading({
+          homeId: entry.id,
+          name: entry.meta.name,
+          stage: "Møbler",
+          progress: 0.28 + ratio * 0.6,
+          switching: false,
+          isSwitch,
+        });
+        if (allDone) {
+          requestAnimationFrame(() => {
+            setStage((cur) => (cur === "items" ? "site" : cur));
+            invalidate();
+          });
+        }
+      }
+    },
+    [entry, visible, stage, invalidate, isSwitch],
+  );
+
+  if (!home || !entry || !version) return null;
+
+  const showItemsNow = showFurniture && stage !== "arch";
+  const showSiteNow = stage === "site" || stage === "ready";
 
   const optsFor = (isActive: boolean): BuildOpts => {
     if (pov) return { hideInteriorDoors: true, includeCeilings: true, includeRoof: true, includeWalls: true, includeOpenings: true };
@@ -97,19 +211,26 @@ function HomeScene({ settled }: { settled: boolean }) {
   const homeKey = `${entry.id}/${version.id}`;
   const povLevel = activeLevel ?? levels[0];
 
-  const hq = quality === "ultra" || (quality === "high" && settled);
+  const hq = stage === "ready" && (quality === "ultra" || (quality === "high" && settled));
 
   return (
     <>
       <SunLighting home={home} />
-      <Site home={home} />
+      {showSiteNow && <Site home={home} />}
       <ShadowShell home={home} />
       {visible.map((l) => {
         const idx = levels.indexOf(l);
         return (
           <group key={l.id}>
             <LevelArchitecture home={home} level={l} levelsAbove={levels.slice(idx + 1)} opts={optsFor(l === activeLevel)} />
-            {showFurniture && <LevelItems home={home} level={l} props={props} />}
+            {showItemsNow && (
+              <LevelItems
+                home={home}
+                level={l}
+                props={props}
+                onProgress={(loaded, total) => onLevelProgress(l.id, loaded, total)}
+              />
+            )}
           </group>
         );
       })}
@@ -123,7 +244,7 @@ function HomeScene({ settled }: { settled: boolean }) {
       {view === "plan" && <PlanCamera home={home} homeKey={homeKey} level={activeLevel} />}
       {view === "orbit" && <OrbitCamera home={home} homeKey={homeKey} level={activeLevel} />}
       {pov && povLevel && <PovCamera home={home} homeKey={homeKey} level={povLevel} props={props} />}
-      {quality !== "fast" && view !== "plan" && (
+      {stage === "ready" && quality !== "fast" && view !== "plan" && (
         <EffectComposer multisampling={0} enableNormalPass={false}>
           <N8AO
             aoRadius={0.6}
@@ -218,19 +339,50 @@ export function Scene() {
   const quality = useApp((s) => s.quality);
   const playing = useApp((s) => s.playing);
   const homeId = useApp((s) => s.homeId);
+  const homes = useData((s) => s.homes);
   const dataGen = useData((s) => s.dataGeneration);
   const propGen = useData((s) => s.propGeneration);
   const set = useApp((s) => s.set);
   const [hidden, setHidden] = useState(() => typeof document !== "undefined" && document.hidden);
   const [active, setActive] = useState(true);
-  const prevHomeRef = useRef(homeId);
+  const [committedHomeId, setCommittedHomeId] = useState(() => homeId || homes[0]?.id || "");
+  const [isSwitchLoad, setIsSwitchLoad] = useState(false);
 
-  // Frigjør forrige boligs prop-geometrier, materialer og teksturer før ny bolig bygges
-  if (homeId && prevHomeRef.current && prevHomeRef.current !== homeId) {
-    clearPropCache();
-    clearMaterialCache();
-  }
-  prevHomeRef.current = homeId;
+  // Optimistisk boligbytte: la UI lukke meny og tegne blåkopi-lasteskjerm før ny 3D-scene monteres.
+  useEffect(() => {
+    const targetId = homeId || homes[0]?.id || "";
+    if (!targetId) return;
+    if (!committedHomeId) {
+      setCommittedHomeId(targetId);
+      return;
+    }
+    if (targetId === committedHomeId) {
+      if (useSceneLoad.getState().loading?.switching) useSceneLoad.getState().setLoading(null);
+      return;
+    }
+    const nextEntry = homes.find((h) => h.id === targetId);
+    useSceneLoad.getState().setLoading({
+      homeId: targetId,
+      name: nextEntry?.meta.name ?? targetId,
+      stage: "Arkitektur",
+      progress: 0.1,
+      switching: true,
+      isSwitch: true,
+    });
+    let raf1 = 0;
+    let raf2 = 0;
+    raf1 = requestAnimationFrame(() => {
+      raf2 = requestAnimationFrame(() => {
+        pruneHomeMaterials(targetId);
+        setIsSwitchLoad(true);
+        setCommittedHomeId(targetId);
+      });
+    });
+    return () => {
+      cancelAnimationFrame(raf1);
+      cancelAnimationFrame(raf2);
+    };
+  }, [homeId, committedHomeId, homes]);
 
   useEffect(() => {
     let idleTimer: ReturnType<typeof setTimeout> | undefined;
@@ -295,6 +447,7 @@ export function Scene() {
     () => ({ antialias: true, preserveDrawingBuffer: true, toneMapping: THREE.AgXToneMapping, powerPreference: "high-performance" as const }),
     [],
   );
+  const isSwitching = Boolean(homeId && committedHomeId && homeId !== committedHomeId);
   return (
     <Canvas
       frameloop={frameloop}
@@ -304,12 +457,20 @@ export function Scene() {
       onPointerMissed={() => {
         if (!wasDrag()) set({ selection: null });
       }}
-      className="scene-canvas"
+      className={`scene-canvas ${isSwitching ? "switching" : ""}`}
     >
       <Exposure />
       <InvalidateOnState />
-      <SceneErrorBoundary resetKey={`${dataGen}-${propGen}-${view}`}>
-        <Suspense fallback={null}>{view === "gallery" ? <Gallery /> : <Labels><HomeScene key={homeId} settled={!active && !playing} /></Labels>}</Suspense>
+      <SceneErrorBoundary resetKey={`${dataGen}-${propGen}-${view}-${committedHomeId}`}>
+        <Suspense fallback={null}>
+          {view === "gallery" ? (
+            <Gallery />
+          ) : (
+            <Labels>
+              <HomeScene key={committedHomeId} homeId={committedHomeId} settled={!active && !playing} isSwitch={isSwitchLoad} />
+            </Labels>
+          )}
+        </Suspense>
       </SceneErrorBoundary>
       <ReadySignal />
       <CenterProbe />

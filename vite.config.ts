@@ -2,6 +2,7 @@ import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import fs from "node:fs";
 import path from "node:path";
+import { exportHomeBundle, HOME_ID_RE, importHomeBundle, inspectHomeBundle, suggestUniqueHomeId } from "./scripts/bundle";
 
 const HOMES = path.resolve(import.meta.dirname, "homes");
 const CAPTURES = path.resolve(import.meta.dirname, "shots", "captures");
@@ -103,6 +104,93 @@ function annotationsApi(): Plugin {
           } catch (e) {
             res.statusCode = 400;
             res.end(JSON.stringify({ error: String(e) }));
+          }
+        });
+      });
+
+      server.middlewares.use("/api/homes/export", (req, res) => {
+        if (req.method !== "GET") {
+          res.statusCode = 405;
+          res.end();
+          return;
+        }
+        const url = new URL(req.url ?? "", "http://x");
+        const home = url.searchParams.get("home") ?? "";
+        const includeAnnotations = url.searchParams.get("annotations") === "1";
+        try {
+          const { buffer } = exportHomeBundle(HOMES, home, { includeAnnotations });
+          res.setHeader("content-type", "application/octet-stream");
+          res.setHeader("content-disposition", `attachment; filename="${home}.bolig"`);
+          res.setHeader("content-length", String(buffer.length));
+          res.end(buffer);
+        } catch (e) {
+          res.statusCode = 400;
+          res.setHeader("content-type", "application/json");
+          res.end(JSON.stringify({ error: e instanceof Error ? e.message : String(e) }));
+        }
+      });
+
+      server.middlewares.use("/api/homes/import", (req, res) => {
+        if (req.method !== "POST") {
+          res.statusCode = 405;
+          res.end();
+          return;
+        }
+        const url = new URL(req.url ?? "", "http://x");
+        const asParam = url.searchParams.get("as")?.trim() || undefined;
+        const overwrite = url.searchParams.get("overwrite") === "1";
+        const maxUploadBytes = 100 * 1024 * 1024;
+        const chunks: Buffer[] = [];
+        let received = 0;
+        let aborted = false;
+
+        req.on("data", (c: Buffer) => {
+          if (aborted) return;
+          received += c.length;
+          if (received > maxUploadBytes) {
+            aborted = true;
+            res.statusCode = 413;
+            res.setHeader("content-type", "application/json");
+            res.end(JSON.stringify({ error: "Filen er for stor (maks 100 MB)" }));
+            return;
+          }
+          chunks.push(c);
+        });
+
+        req.on("end", () => {
+          if (aborted) return;
+          res.setHeader("content-type", "application/json");
+          try {
+            const buffer = Buffer.concat(chunks);
+            const manifest = inspectHomeBundle(buffer);
+            const targetId = (asParam || manifest.homeId).toLowerCase();
+            if (!HOME_ID_RE.test(targetId) || targetId === "_demo") {
+              res.statusCode = 400;
+              res.end(JSON.stringify({ error: `Ugyldig bolig-ID "${targetId}" (bruk små bokstaver, tall og bindestrek, ikke _demo)` }));
+              return;
+            }
+            if (!overwrite && fs.existsSync(path.join(HOMES, targetId))) {
+              res.statusCode = 409;
+              res.end(JSON.stringify({
+                conflict: true,
+                homeId: targetId,
+                originalId: manifest.homeId,
+                suggestedId: suggestUniqueHomeId(HOMES, targetId),
+                manifest,
+              }));
+              return;
+            }
+            const result = importHomeBundle(HOMES, buffer, { targetId, overwrite });
+            // Invalider glob-registrene slik at neste innlasting plukker opp ny bolig/props umiddelbart.
+            for (const rel of ["src/model/registry.ts", "src/props/index.ts"]) {
+              const abs = path.resolve(import.meta.dirname, rel);
+              const mods = server.moduleGraph.getModulesByFile(abs);
+              if (mods) for (const m of mods) server.moduleGraph.invalidateModule(m);
+            }
+            res.end(JSON.stringify({ ok: true, ...result }));
+          } catch (e) {
+            res.statusCode = 400;
+            res.end(JSON.stringify({ error: e instanceof Error ? e.message : String(e) }));
           }
         });
       });
