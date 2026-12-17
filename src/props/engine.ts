@@ -35,6 +35,8 @@ export interface PartOpts {
   /** 'world' = tekstur i meter, 'fit' = strekk over delen, 'native' = behold geometriens egne UV-er. */
   uv?: "world" | "fit" | "native";
   noShadow?: boolean;
+  /** Navn på animert delgruppe (holdes adskilt fra statisk sammenslåing så `animate()` kan flytte/rotere den). */
+  anim?: string;
 }
 
 export type LeafShape = "oval" | "lance" | "heart" | "monstera" | "round" | "frond" | "needle" | "sword";
@@ -80,6 +82,8 @@ export interface PropDef<P extends Record<string, any> = Record<string, any>> {
   /** Forklaring av parametre (vises i inspektøren og leses av AI). */
   docs?: Partial<Record<keyof P, string>>;
   build: (p: P) => Part[];
+  /** Valgfri animasjonsfunksjon per frame for navngitte `anim`-grupper. */
+  animate?: (parts: Record<string, THREE.Object3D>, t: number, params: P) => void;
 }
 
 export function defineProp<P extends Record<string, any>>(def: PropDef<P>): PropDef<P> {
@@ -208,10 +212,17 @@ export interface BuiltLight {
   angle: number;
   penumbra: number;
 }
+export interface BuiltAnimNode {
+  name: string;
+  position: Vec3;
+  meshes: BuiltMesh[];
+  children: BuiltAnimNode[];
+}
 export interface BuiltProp {
   meshes: BuiltMesh[];
   lights: BuiltLight[];
   box: THREE.Box3;
+  animated?: BuiltAnimNode[];
 }
 
 function leafWidthAt(shape: LeafShape, t: number): number {
@@ -417,75 +428,106 @@ function partMatrix(p: PartOpts): THREE.Matrix4 {
 }
 
 export function buildParts(parts: Part[]): BuiltProp {
-  const buckets = new Map<string, { ref: MaterialRef; geos: THREE.BufferGeometry[]; shadow: boolean }>();
   const lights: BuiltLight[] = [];
-
-  const visit = (list: Part[], parent: THREE.Matrix4) => {
-    for (const p of list) {
-      if (!p) continue;
-      const m = parent.clone().multiply(partMatrix(p));
-      if (p.t === "group") {
-        visit(p.children, m);
-        continue;
-      }
-      if (p.t === "light") {
-        const rot = new THREE.Matrix3().setFromMatrix4(m);
-        lights.push({
-          position: new THREE.Vector3().setFromMatrixPosition(m),
-          color: p.color ?? kelvinToHex(p.kelvin ?? 2700),
-          intensity: p.intensity ?? 1,
-          distance: p.distance ?? (p.spot ? 8 : 6),
-          spot: p.spot ?? false,
-          direction: new THREE.Vector3(...(p.aim ?? [0, -1, 0])).applyMatrix3(rot).normalize(),
-          angle: p.angle ?? 40,
-          penumbra: p.penumbra ?? 0.5,
-        });
-        continue;
-      }
-      const raw = primitiveGeometry(p);
-      if (!raw) continue;
-      let mat = (p as { material: MaterialRef }).material;
-      if (p.t === "leaf" || p.doubleSided) mat = typeof mat === "string" ? { base: mat, doubleSided: true } : { ...mat, doubleSided: true };
-      // UV-er i delens lokale (uskalerte) rom → mønster følger delen.
-      const nativeUV = p.uv === "native" && raw.hasAttribute("uv");
-      let g = raw;
-      if (!nativeUV) g = applyWorldUVs(raw, mat, p.uv === "fit");
-      else {
-        if (raw.index) g = raw.toNonIndexed();
-        if (!g.hasAttribute("normal")) g.computeVertexNormals();
-      }
-      if (p.scale !== undefined && p.uv !== "fit" && !nativeUV) {
-        // skaler UV-er med delens skala slik at teksturen holder meter-størrelse
-        const sc = typeof p.scale === "number" ? p.scale : Math.max(...p.scale);
-        const uv = g.getAttribute("uv");
-        for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * sc, uv.getY(i) * sc);
-      }
-      g.applyMatrix4(m);
-      for (const name of Object.keys(g.attributes)) if (!["position", "normal", "uv"].includes(name)) g.deleteAttribute(name);
-      g.morphAttributes = {};
-      const key = materialKey(mat) + (p.noShadow ? "|ns" : "");
-      let b = buckets.get(key);
-      if (!b) {
-        b = { ref: mat, geos: [], shadow: !p.noShadow };
-        buckets.set(key, b);
-      }
-      b.geos.push(g);
-    }
-  };
-  visit(parts, new THREE.Matrix4());
-
-  const meshes: BuiltMesh[] = [];
   const bb = new THREE.Box3();
-  for (const b of buckets.values()) {
-    const merged = b.geos.length === 1 ? b.geos[0] : mergeGeometries(b.geos, false);
-    if (b.geos.length > 1) for (const g of b.geos) g.dispose();
-    if (!merged) continue;
-    merged.computeBoundingBox();
-    merged.computeBoundingSphere();
-    bb.union(merged.boundingBox!);
-    meshes.push({ geometry: merged, material: b.ref, castShadow: b.shadow });
-  }
-  return { meshes, lights, box: bb };
+
+  const compileList = (
+    list: Part[],
+    rootMatrix: THREE.Matrix4,
+    worldOffset: THREE.Vector3,
+  ): { meshes: BuiltMesh[]; animated: BuiltAnimNode[] } => {
+    const buckets = new Map<string, { ref: MaterialRef; geos: THREE.BufferGeometry[]; shadow: boolean }>();
+    const animated: BuiltAnimNode[] = [];
+
+    const visit = (items: Part[], parent: THREE.Matrix4) => {
+      for (const p of items) {
+        if (!p) continue;
+        if (p.t === "group" && p.anim) {
+          const localOrigin = p.at ? new THREE.Vector3(...p.at) : new THREE.Vector3();
+          const worldOrigin = localOrigin.clone().applyMatrix4(parent);
+          const childOffset = worldOffset.clone().add(worldOrigin);
+          const sub = compileList(p.children, new THREE.Matrix4(), childOffset);
+          animated.push({
+            name: p.anim,
+            position: [worldOrigin.x, worldOrigin.y, worldOrigin.z],
+            meshes: sub.meshes,
+            children: sub.animated,
+          });
+          continue;
+        }
+        const m = parent.clone().multiply(partMatrix(p));
+        if (p.t === "group") {
+          visit(p.children, m);
+          continue;
+        }
+        if (p.t === "light") {
+          const rot = new THREE.Matrix3().setFromMatrix4(m);
+          lights.push({
+            position: new THREE.Vector3().setFromMatrixPosition(m).add(worldOffset),
+            color: p.color ?? kelvinToHex(p.kelvin ?? 2700),
+            intensity: p.intensity ?? 1,
+            distance: p.distance ?? (p.spot ? 8 : 6),
+            spot: p.spot ?? false,
+            direction: new THREE.Vector3(...(p.aim ?? [0, -1, 0])).applyMatrix3(rot).normalize(),
+            angle: p.angle ?? 40,
+            penumbra: p.penumbra ?? 0.5,
+          });
+          continue;
+        }
+        const raw = primitiveGeometry(p);
+        if (!raw) continue;
+        let mat = (p as { material: MaterialRef }).material;
+        if (p.t === "leaf" || p.doubleSided) mat = typeof mat === "string" ? { base: mat, doubleSided: true } : { ...mat, doubleSided: true };
+        const nativeUV = p.uv === "native" && raw.hasAttribute("uv");
+        let g = raw;
+        if (!nativeUV) g = applyWorldUVs(raw, mat, p.uv === "fit");
+        else {
+          if (raw.index) g = raw.toNonIndexed();
+          if (!g.hasAttribute("normal")) g.computeVertexNormals();
+        }
+        if (p.scale !== undefined && p.uv !== "fit" && !nativeUV) {
+          const sc = typeof p.scale === "number" ? p.scale : Math.max(...p.scale);
+          const uv = g.getAttribute("uv");
+          for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * sc, uv.getY(i) * sc);
+        }
+        g.applyMatrix4(m);
+        for (const name of Object.keys(g.attributes)) if (!["position", "normal", "uv"].includes(name)) g.deleteAttribute(name);
+        g.morphAttributes = {};
+        const key = materialKey(mat) + (p.noShadow ? "|ns" : "");
+        let b = buckets.get(key);
+        if (!b) {
+          b = { ref: mat, geos: [], shadow: !p.noShadow };
+          buckets.set(key, b);
+        }
+        b.geos.push(g);
+      }
+    };
+
+    visit(list, rootMatrix);
+
+    const meshes: BuiltMesh[] = [];
+    for (const b of buckets.values()) {
+      const merged = b.geos.length === 1 ? b.geos[0] : mergeGeometries(b.geos, false);
+      if (b.geos.length > 1) for (const g of b.geos) g.dispose();
+      if (!merged) continue;
+      merged.computeBoundingBox();
+      merged.computeBoundingSphere();
+      if (merged.boundingBox) {
+        const shifted = merged.boundingBox.clone().translate(worldOffset);
+        bb.union(shifted);
+      }
+      meshes.push({ geometry: merged, material: b.ref, castShadow: b.shadow });
+    }
+    return { meshes, animated };
+  };
+
+  const compiled = compileList(parts, new THREE.Matrix4(), new THREE.Vector3());
+  return {
+    meshes: compiled.meshes,
+    lights,
+    box: bb,
+    animated: compiled.animated.length ? compiled.animated : undefined,
+  };
 }
 
 // ─── Cache ────────────────────────────────────────────────────────────────────

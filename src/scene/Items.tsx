@@ -1,10 +1,10 @@
 import { Component, memo, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { useThree } from "@react-three/fiber";
+import { useFrame, useThree } from "@react-three/fiber";
 import { Reflector } from "three/examples/jsm/objects/Reflector.js";
 import { useGLTF } from "@react-three/drei";
 import * as THREE from "three";
 import type { Home, Item, Level } from "../model/types";
-import { buildProp, type PropDef } from "../props/engine";
+import { buildProp, type BuiltAnimNode, type PropDef } from "../props/engine";
 import { getMaterial } from "../materials/resolve";
 import { VideoSurface } from "./VideoSurface";
 import { useApp } from "../state/store";
@@ -270,10 +270,61 @@ function MirrorSurface({ geometry }: { geometry: THREE.BufferGeometry }) {
   return <primitive object={mirror} />;
 }
 
+function AnimNodes({
+  nodes,
+  register,
+}: {
+  nodes: BuiltAnimNode[];
+  register: (name: string, obj: THREE.Object3D | null) => void;
+}) {
+  return (
+    <>
+      {nodes.map((n) => (
+        <group key={n.name} position={n.position} ref={(el) => register(n.name, el)}>
+          {n.meshes.map((m, i) => (
+            <mesh key={i} geometry={m.geometry} material={getMaterial(m.material)} castShadow={m.castShadow} receiveShadow />
+          ))}
+          {n.children.length > 0 && <AnimNodes nodes={n.children} register={register} />}
+        </group>
+      ))}
+    </>
+  );
+}
+
+function AnimDriver({
+  def,
+  params,
+  partsRef,
+}: {
+  def: PropDef;
+  params: Record<string, unknown>;
+  partsRef: React.MutableRefObject<Record<string, THREE.Object3D>>;
+}) {
+  const invalidate = useThree((s) => s.invalidate);
+  useEffect(() => {
+    // Kjør en første animasjons-frame umiddelbart slik at også statiske skjermbilder får aktiv positur.
+    if (def.animate) def.animate(partsRef.current, 1.35, params);
+    invalidate();
+  }, [def, params, partsRef, invalidate]);
+  useFrame((st) => {
+    if (!def.animate) return;
+    if (typeof document !== "undefined" && document.hidden) return;
+    def.animate(partsRef.current, st.clock.getElapsedTime(), params);
+    st.invalidate();
+  });
+  return null;
+}
+
 const PropInstance = memo(function PropInstance({ r, levelId, pov }: { r: ResolvedItem; levelId: string; pov: boolean }) {
   if (r.item.prop === "model") return <ModelInstance r={r} levelId={levelId} pickable />;
   const gen = useData((s) => s.propGeneration);
   const built = useMemo(() => (r.def ? buildProp(r.def, r.item.params, gen) : null), [r.def, r.item.params, gen]);
+  const animParts = useRef<Record<string, THREE.Object3D>>({});
+  const mergedParams = useMemo(() => ({ ...(r.def?.params ?? {}), ...(r.item.params ?? {}) }), [r.def, r.item.params]);
+  const registerAnim = (name: string, obj: THREE.Object3D | null) => {
+    if (obj) animParts.current[name] = obj;
+    else delete animParts.current[name];
+  };
   const target = { kind: "item" as const, level: levelId, id: r.item.id };
   if (!built) {
     // Ukjent prop: rød markør
@@ -302,6 +353,10 @@ const PropInstance = memo(function PropInstance({ r, levelId, pov }: { r: Resolv
         }
         return <mesh key={i} geometry={m.geometry} material={getMaterial(m.material)} castShadow={m.castShadow} receiveShadow />;
       })}
+      {built.animated && built.animated.length > 0 && <AnimNodes nodes={built.animated} register={registerAnim} />}
+      {r.def?.animate && built.animated && built.animated.length > 0 && (
+        <AnimDriver def={r.def} params={mergedParams} partsRef={animParts} />
+      )}
     </group>
   );
 });
